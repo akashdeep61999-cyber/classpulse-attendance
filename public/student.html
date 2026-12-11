@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClassPulse — Student Attendance Portal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Top Navbar (shown when student is logged in) -->
+  <header id="app-header" class="app-header hidden">
+    <div class="container header-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 11l3 3L22 4" />
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+          </svg>
+        </div>
+        <div>
+          <span class="brand-name">ClassPulse</span>
+          <span class="role-badge">Student Portal</span>
+        </div>
+      </div>
+
+      <div class="header-user">
+        <div class="user-meta">
+          <span id="header-user-name" class="user-name">Student</span>
+          <span id="header-user-sub" class="user-sub">Roll No.</span>
+        </div>
+        <div class="header-actions">
+          <button id="stu-change-pin-btn" class="btn btn-outline btn-sm" type="button">Change Password</button>
+          <button id="logout-btn" class="btn btn-ghost btn-sm" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <polyline points="16 17 21 12 16 7" />
+              <line x1="21" y1="12" x2="9" y2="12" />
+            </svg>
+            Sign out
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Student-Only Login View -->
+  <main id="auth-view" class="auth-view">
+    <div class="auth-card">
+      <div class="auth-header">
+        <div class="brand-icon lg" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 11l3 3L22 4" />
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+          </svg>
+        </div>
+        <h1>Student Attendance Portal</h1>
+        <p>Sign in with your Roll No. and PIN to view your personal attendance.</p>
+      </div>
+
+      <form id="student-login-form" class="auth-form">
+        <div class="field">
+          <label for="student-id-input">Roll No.</label>
+          <input id="student-id-input" type="text" placeholder="Enter your Roll No." required />
+        </div>
+        <div class="field">
+          <label for="student-pin-input">PIN</label>
+          <input id="student-pin-input" type="password" placeholder="Enter your PIN" required />
+        </div>
+        <p id="student-auth-error" class="form-error hidden"></p>
+        <button type="submit" class="btn btn-primary btn-block">View My Attendance</button>
+      </form>
+    </div>
+  </main>
+
+  <!-- Student Personal Portal View -->
+  <section id="student-view" class="app-main hidden">
+    <div class="container">
+      <!-- Hero Attendance Summary -->
+      <div class="card student-hero">
+        <div class="hero-left">
+          <div class="ring-wrapper">
+            <svg class="progress-ring" width="124" height="124" viewBox="0 0 124 124">
+              <circle class="ring-bg" cx="62" cy="62" r="52" stroke-width="10" fill="none" />
+              <circle id="student-ring-arc" class="ring-fg" cx="62" cy="62" r="52" stroke-width="10" fill="none" stroke-linecap="round" />
+            </svg>
+            <div class="ring-center">
+              <strong id="student-overall-pct">0%</strong>
+              <span>Overall</span>
+            </div>
+          </div>
+          <div class="hero-info">
+            <span id="student-standing-badge" class="status-pill present">Good Standing</span>
+            <h1 id="student-welcome-name">Student Name</h1>
+            <p id="student-welcome-meta" class="muted">Roll No.: — · Minimum target: 75%</p>
+          </div>
+        </div>
+
+        <div class="student-kpis student-kpis-3">
+          <div class="mini-kpi">
+            <span class="kpi-label">Attended</span>
+            <strong id="stu-kpi-attended" class="kpi-value">0</strong>
+          </div>
+          <div class="mini-kpi kpi-present">
+            <span class="kpi-label">Present</span>
+            <strong id="stu-kpi-present" class="kpi-value">0</strong>
+          </div>
+          <div class="mini-kpi kpi-absent">
+            <span class="kpi-label">Absent</span>
+            <strong id="stu-kpi-absent" class="kpi-value">0</strong>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subject Breakdown -->
+      <div class="section-block">
+        <h2 class="block-title">Attendance by Subject</h2>
+        <div id="student-subject-grid" class="subject-grid"></div>
+      </div>
+
+      <!-- Personal Attendance History -->
+      <div class="card table-card">
+        <div class="card-header">
+          <div>
+            <h2>My Attendance Log</h2>
+            <p class="muted">Complete date-by-date record across all your subjects.</p>
+          </div>
+          <div class="filter-row">
+            <select id="stu-filter-class" class="compact-select">
+              <option value="all">All Subjects</option>
+            </select>
+            <select id="stu-filter-status" class="compact-select">
+              <option value="all">All Statuses</option>
+              <option value="present">Present</option>
+              <option value="absent">Absent</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Time</th>
+                <th>Subject</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="student-history-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Student Change Password / PIN Modal -->
+  <div id="stu-password-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="stu-cp-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="stu-cp-title">Change Password / PIN</h2>
+          <p class="muted">Update your personal student login PIN.</p>
+        </div>
+        <button id="close-stu-cp-modal" class="btn btn-ghost btn-sm" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="stu-change-password-form" class="stack-form">
+        <div class="field">
+          <label for="stu-cp-current">Current Password / PIN</label>
+          <input id="stu-cp-current" type="password" autocomplete="current-password" required />
+        </div>
+        <div class="field">
+          <label for="stu-cp-new">New Password / PIN</label>
+          <input id="stu-cp-new" type="password" minlength="4" autocomplete="new-password" required />
+        </div>
+        <div class="field">
+          <label for="stu-cp-confirm">Confirm New Password / PIN</label>
+          <input id="stu-cp-confirm" type="password" minlength="4" autocomplete="new-password" required />
+        </div>
+        <p id="stu-cp-error" class="form-error hidden"></p>
+        <div class="modal-actions">
+          <button id="cancel-stu-cp-modal" type="button" class="btn btn-outline">Cancel</button>
+          <button type="submit" class="btn btn-primary">Update Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/student.js"></script>
+</body>
+</html>

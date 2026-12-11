@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClassPulse — Simple Student Attendance</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Top Navbar (shown when logged in) -->
+  <header id="app-header" class="app-header hidden">
+    <div class="container header-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 11l3 3L22 4" />
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+          </svg>
+        </div>
+        <div>
+          <span class="brand-name">ClassPulse</span>
+          <span id="header-role-badge" class="role-badge">Teacher</span>
+        </div>
+      </div>
+
+      <div class="header-user">
+        <div class="user-meta">
+          <span id="header-user-name" class="user-name">User</span>
+          <span id="header-user-sub" class="user-sub">Role</span>
+        </div>
+        <div class="header-actions">
+          <button id="change-password-btn" class="btn btn-outline btn-sm hidden" type="button">Change Password</button>
+          <button id="logout-btn" class="btn btn-ghost btn-sm" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <polyline points="16 17 21 12 16 7" />
+              <line x1="21" y1="12" x2="9" y2="12" />
+            </svg>
+            Sign out
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Auth / Landing View -->
+  <main id="auth-view" class="auth-view">
+    <div class="auth-card">
+      <div class="auth-header">
+        <div class="brand-icon lg" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 11l3 3L22 4" />
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+          </svg>
+        </div>
+        <h1>ClassPulse Staff Portal</h1>
+        <p>Sign in as a Teacher to take attendance or as Admin to manage classes, subjects, and students.</p>
+      </div>
+
+      <div class="role-tabs" role="tablist" aria-label="Select portal">
+        <button id="tab-role-teacher" class="role-tab active" type="button" role="tab" aria-selected="true">
+          Teacher
+        </button>
+        <button id="tab-role-admin" class="role-tab" type="button" role="tab" aria-selected="false">
+          Admin
+        </button>
+      </div>
+
+      <!-- Teacher Login Form -->
+      <form id="teacher-login-form" class="auth-form">
+        <div class="field">
+          <label for="teacher-username">Username</label>
+          <input id="teacher-username" type="text" placeholder="Enter your username" autocomplete="username" required />
+        </div>
+        <div class="field">
+          <label for="teacher-passcode">Passcode</label>
+          <input id="teacher-passcode" type="password" placeholder="Enter your passcode" autocomplete="current-password" required />
+        </div>
+        <p id="teacher-auth-error" class="form-error hidden"></p>
+        <button type="submit" class="btn btn-primary btn-block">Sign In as Teacher</button>
+      </form>
+
+      <!-- Admin Login Form -->
+      <form id="admin-login-form" class="auth-form hidden">
+        <div class="field">
+          <label for="admin-username">Username</label>
+          <input id="admin-username" type="text" placeholder="Enter admin username" autocomplete="username" required />
+        </div>
+        <div class="field">
+          <label for="admin-passcode">Passcode</label>
+          <input id="admin-passcode" type="password" placeholder="Enter admin passcode" autocomplete="current-password" required />
+        </div>
+        <p id="admin-auth-error" class="form-error hidden"></p>
+        <button type="submit" class="btn btn-primary btn-block">Sign In as Admin</button>
+      </form>
+    </div>
+  </main>
+
+  <!-- Teacher Dashboard View -->
+  <section id="teacher-view" class="app-main hidden">
+    <div class="container">
+      <!-- Sub-navigation -->
+      <div class="subnav-bar">
+        <div class="subnav-tabs" role="tablist">
+          <button class="subnav-tab active" data-teacher-tab="take" type="button">Take Attendance</button>
+          <button class="subnav-tab" data-teacher-tab="history" type="button">History &amp; Reports</button>
+        </div>
+        <div class="subnav-actions">
+          <button id="open-export-modal-btn" class="btn btn-outline btn-sm" type="button">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            Export Excel
+          </button>
+        </div>
+      </div>
+
+      <!-- TAB 1: TAKE ATTENDANCE -->
+      <div id="teacher-tab-take" class="teacher-panel">
+        <div class="card controls-card">
+          <div class="controls-grid">
+            <div class="field">
+              <label for="take-class-select">Subject</label>
+              <select id="take-class-select"></select>
+            </div>
+            <div class="field">
+              <label for="take-date-input">Date</label>
+              <input id="take-date-input" type="date" />
+            </div>
+            <div class="field">
+              <label for="take-time-input">Time</label>
+              <input id="take-time-input" type="time" />
+            </div>
+            <div class="field">
+              <label for="take-search-input">Search Student</label>
+              <input id="take-search-input" type="search" placeholder="Name or Roll No..." />
+            </div>
+            <div class="controls-bulk">
+              <button id="mark-all-present-btn" class="btn btn-soft-green btn-sm" type="button">All Present</button>
+              <button id="mark-all-absent-btn" class="btn btn-soft-red btn-sm" type="button">All Absent</button>
+              <button id="save-attendance-btn" class="btn btn-primary" type="button">
+                Save Attendance
+              </button>
+            </div>
+          </div>
+          <div id="unsaved-banner" class="unsaved-banner hidden">
+            <span>You have unsaved changes for this session.</span>
+            <span id="session-status-hint" class="muted"></span>
+          </div>
+        </div>
+
+        <!-- Live KPI Summary -->
+        <div class="kpi-grid kpi-grid-4">
+          <div class="kpi-card">
+            <span class="kpi-label">Total Students</span>
+            <strong id="kpi-total" class="kpi-value">0</strong>
+          </div>
+          <div class="kpi-card kpi-present">
+            <span class="kpi-label">Present</span>
+            <strong id="kpi-present" class="kpi-value">0</strong>
+          </div>
+          <div class="kpi-card kpi-absent">
+            <span class="kpi-label">Absent</span>
+            <strong id="kpi-absent" class="kpi-value">0</strong>
+          </div>
+          <div class="kpi-card kpi-rate">
+            <span class="kpi-label">Attendance Rate</span>
+            <strong id="kpi-rate" class="kpi-value">0%</strong>
+          </div>
+        </div>
+
+        <!-- Roll Call Table -->
+        <div class="card table-card">
+          <div class="table-responsive">
+            <table class="data-table rollcall-table">
+              <thead>
+                <tr>
+                  <th>Roll No.</th>
+                  <th>Student Name</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="rollcall-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: HISTORY & REPORTS -->
+      <div id="teacher-tab-history" class="teacher-panel hidden">
+        <!-- Filter & Threshold Bar -->
+        <div class="card controls-card">
+          <div class="report-filters-grid">
+            <div class="field">
+              <label for="report-class-filter">Subject</label>
+              <select id="report-class-filter"></select>
+            </div>
+            <div class="field">
+              <label for="report-from-date">From Date</label>
+              <input id="report-from-date" type="date" />
+            </div>
+            <div class="field">
+              <label for="report-to-date">Till Date</label>
+              <input id="report-to-date" type="date" />
+            </div>
+            <div class="field">
+              <label for="report-threshold-mode">Attendance Filter</label>
+              <select id="report-threshold-mode">
+                <option value="all">All Students</option>
+                <option value="75">Below 75%</option>
+                <option value="50">Below 50%</option>
+                <option value="custom">Custom %</option>
+              </select>
+            </div>
+            <div id="report-custom-pct-wrap" class="field hidden">
+              <label for="report-custom-pct">Below (%)</label>
+              <input id="report-custom-pct" type="number" min="1" max="100" value="65" />
+            </div>
+            <div class="controls-bulk">
+              <button id="report-reset-btn" class="btn btn-ghost btn-sm" type="button">Reset</button>
+              <button id="report-export-btn" class="btn btn-primary btn-sm" type="button">Export Excel</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="two-col-grid">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Recorded Sessions</h2>
+                <p class="muted">Click any session to review or edit its attendance.</p>
+              </div>
+            </div>
+            <div id="sessions-list" class="sessions-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Student Attendance Details</h2>
+                <p id="report-summary-subtitle" class="muted">Click a student to view date-by-date log.</p>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Sr. No.</th>
+                    <th>Roll No.</th>
+                    <th>Student Name</th>
+                    <th>Attended / Delivered</th>
+                    <th>Rate</th>
+                  </tr>
+                </thead>
+                <tbody id="standing-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Export Excel Filter Modal -->
+    <div id="export-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div>
+            <h2 id="export-modal-title">Export Attendance to Excel</h2>
+            <p class="muted">Columns: Sr. No., Student Name, Roll No., Total Lectures Attended, Total Lectures Delivered</p>
+          </div>
+          <button id="close-export-modal" class="btn btn-ghost btn-sm" type="button" aria-label="Close">&times;</button>
+        </div>
+        <form id="export-excel-form" class="stack-form">
+          <div class="field">
+            <label for="export-class-select">Subject</label>
+            <select id="export-class-select"></select>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="export-from-date">From Date</label>
+              <input id="export-from-date" type="date" />
+            </div>
+            <div class="field">
+              <label for="export-to-date">To Date (Till Date)</label>
+              <input id="export-to-date" type="date" />
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="export-threshold-mode">Filter Students</label>
+              <select id="export-threshold-mode">
+                <option value="all">All Students</option>
+                <option value="75">Below 75%</option>
+                <option value="50">Below 50%</option>
+                <option value="custom">Custom Below %</option>
+              </select>
+            </div>
+            <div id="export-custom-pct-wrap" class="field hidden">
+              <label for="export-custom-pct">Below (%)</label>
+              <input id="export-custom-pct" type="number" min="1" max="100" value="65" />
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button id="cancel-export-modal" type="button" class="btn btn-outline">Cancel</button>
+            <button type="submit" class="btn btn-primary">Download Excel (.csv)</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Student Detail Modal (Teacher view) -->
+    <div id="student-detail-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="detail-modal-title">
+      <div class="modal-card modal-card-lg">
+        <div class="modal-header">
+          <div>
+            <h2 id="detail-modal-title">Student Attendance Detail</h2>
+            <p id="detail-modal-subtitle" class="muted"></p>
+          </div>
+          <button id="close-detail-modal" class="btn btn-ghost btn-sm" type="button" aria-label="Close">&times;</button>
+        </div>
+        <div id="detail-modal-kpis" class="student-kpis" style="margin-bottom: 14px;"></div>
+        <div class="table-responsive" style="max-height: 320px; overflow-y: auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Time</th>
+                <th>Subject</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="detail-modal-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Admin Panel View -->
+  <section id="admin-view" class="app-main hidden">
+    <div class="container">
+      <div class="subnav-bar">
+        <div class="subnav-tabs" role="tablist">
+          <button class="subnav-tab active" data-admin-tab="overview" type="button">Overview</button>
+          <button class="subnav-tab" data-admin-tab="classgroups" type="button">Classes</button>
+          <button class="subnav-tab" data-admin-tab="classes" type="button">Subjects</button>
+          <button class="subnav-tab" data-admin-tab="teachers" type="button">Teachers</button>
+          <button class="subnav-tab" data-admin-tab="students" type="button">Students &amp; PINs</button>
+        </div>
+        <div class="subnav-actions">
+          <span class="muted" style="font-size:0.82rem;">Student Portal URL: <code>/student</code></span>
+        </div>
+      </div>
+
+      <!-- ADMIN TAB 1: OVERVIEW -->
+      <div id="admin-tab-overview" class="admin-panel">
+        <div class="kpi-grid kpi-grid-6">
+          <div class="kpi-card">
+            <span class="kpi-label">Students</span>
+            <strong id="adm-kpi-students" class="kpi-value">0</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Classes</span>
+            <strong id="adm-kpi-classgroups" class="kpi-value">0</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Subjects</span>
+            <strong id="adm-kpi-classes" class="kpi-value">0</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Teachers</span>
+            <strong id="adm-kpi-teachers" class="kpi-value">0</strong>
+          </div>
+          <div class="kpi-card kpi-rate">
+            <span class="kpi-label">Overall Rate</span>
+            <strong id="adm-kpi-rate" class="kpi-value">0%</strong>
+          </div>
+          <div class="kpi-card kpi-absent">
+            <span class="kpi-label">Below 75%</span>
+            <strong id="adm-kpi-risk" class="kpi-value">0</strong>
+          </div>
+        </div>
+
+        <div class="two-col-grid">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Low Attendance Alerts (&lt; 75%)</h2>
+                <p class="muted">Students currently below the minimum attendance threshold.</p>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Roll No.</th>
+                    <th>Student</th>
+                    <th>Attended</th>
+                    <th>Rate</th>
+                  </tr>
+                </thead>
+                <tbody id="adm-risk-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Subject Attendance Breakdown</h2>
+                <p class="muted">Attendance rate and assigned faculty per subject.</p>
+              </div>
+            </div>
+            <div id="adm-class-bars" class="classes-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ADMIN TAB 2: CLASSES (e.g. B.Tech CSE 5th Sem) -->
+      <div id="admin-tab-classgroups" class="admin-panel hidden">
+        <div class="two-col-grid">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Create New Class / Batch</h2>
+                <p class="muted">Add a class or semester (e.g., B.Tech CSE 5th Sem).</p>
+              </div>
+            </div>
+            <form id="adm-add-group-form" class="stack-form">
+              <div class="field">
+                <label for="adm-group-name">Class Name</label>
+                <input id="adm-group-name" type="text" placeholder="e.g. B.Tech CSE 5th Sem" required />
+              </div>
+              <button type="submit" class="btn btn-primary">Create Class</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Active Classes</h2>
+                <p class="muted">Classes group students and subjects together.</p>
+              </div>
+            </div>
+            <div id="adm-groups-list" class="classes-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ADMIN TAB 3: SUBJECTS -->
+      <div id="admin-tab-classes" class="admin-panel hidden">
+        <div class="two-col-grid">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Create New Subject</h2>
+                <p class="muted">Link a subject to a class (e.g., B.Tech CSE 5th Sem) so its students are enrolled automatically.</p>
+              </div>
+            </div>
+            <form id="adm-add-class-form" class="stack-form">
+              <div class="field">
+                <label for="adm-subject-group">Class / Batch</label>
+                <select id="adm-subject-group">
+                  <option value="">All Students (No specific class)</option>
+                </select>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="adm-class-code">Subject Code</label>
+                  <input id="adm-class-code" type="text" placeholder="e.g. CS-501" required />
+                </div>
+                <div class="field">
+                  <label for="adm-class-name">Subject Name</label>
+                  <input id="adm-class-name" type="text" placeholder="e.g. Operating Systems" required />
+                </div>
+              </div>
+              <div class="field">
+                <label for="adm-class-schedule">Schedule</label>
+                <input id="adm-class-schedule" type="text" placeholder="e.g. Mon / Wed · 10:00 AM" />
+              </div>
+              <button type="submit" class="btn btn-primary">Add Subject</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Manage Subjects</h2>
+                <p class="muted">View enrolled students or delete unused subjects.</p>
+              </div>
+            </div>
+            <div id="adm-classes-list" class="classes-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ADMIN TAB 4: TEACHERS -->
+      <div id="admin-tab-teachers" class="admin-panel hidden">
+        <div class="two-col-grid">
+          <div class="stack-form">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Add Teacher Account</h2>
+                  <p class="muted">Create a teacher login passcode first.</p>
+                </div>
+              </div>
+              <form id="adm-add-teacher-form" class="stack-form">
+                <div class="field-row">
+                  <div class="field">
+                    <label for="adm-teacher-name">Full Name</label>
+                    <input id="adm-teacher-name" type="text" placeholder="e.g. Prof. R. Sharma" required />
+                  </div>
+                  <div class="field">
+                    <label for="adm-teacher-dept">Department</label>
+                    <input id="adm-teacher-dept" type="text" placeholder="e.g. Computer Science" required />
+                  </div>
+                </div>
+                <div class="field-row">
+                  <div class="field">
+                    <label for="adm-teacher-username">Username</label>
+                    <input id="adm-teacher-username" type="text" placeholder="e.g. rsharma" required />
+                  </div>
+                  <div class="field">
+                    <label for="adm-teacher-code">Passcode</label>
+                    <input id="adm-teacher-code" type="text" placeholder="Create passcode" required />
+                  </div>
+                </div>
+                <button type="submit" class="btn btn-primary">Create Teacher</button>
+              </form>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Assign Subjects to Teacher</h2>
+                  <p class="muted">Choose a teacher and select the subjects they take attendance for.</p>
+                </div>
+              </div>
+              <form id="adm-assign-subjects-form" class="stack-form">
+                <div class="field">
+                  <label for="adm-assign-teacher-select">Select Teacher</label>
+                  <select id="adm-assign-teacher-select"></select>
+                </div>
+                <div class="field">
+                  <label>Subjects</label>
+                  <div id="adm-assign-subject-checks" class="checkbox-grid"></div>
+                </div>
+                <button id="adm-save-assign-btn" type="submit" class="btn btn-primary">Save Assigned Subjects</button>
+              </form>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Teacher Directory</h2>
+                <p class="muted">View assigned subjects, change passcodes, or remove teachers.</p>
+              </div>
+            </div>
+            <div id="adm-teachers-list" class="roster-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ADMIN TAB 5: STUDENTS & PINS -->
+      <div id="admin-tab-students" class="admin-panel hidden">
+        <div class="two-col-grid" style="margin-bottom: 16px;">
+          <div class="card">
+            <div class="card-header" style="margin-bottom: 10px;">
+              <div>
+                <h2>Add Single Student</h2>
+                <p class="muted">Add one student and assign them to a class.</p>
+              </div>
+            </div>
+            <form id="adm-add-student-form" class="stack-form">
+              <div class="field">
+                <label for="adm-new-student-group">Class / Batch</label>
+                <select id="adm-new-student-group">
+                  <option value="">No specific class</option>
+                </select>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="adm-new-student-id">Roll No.</label>
+                  <input id="adm-new-student-id" type="text" placeholder="e.g. 24002001" required />
+                </div>
+                <div class="field">
+                  <label for="adm-new-student-name">Full Name</label>
+                  <input id="adm-new-student-name" type="text" placeholder="e.g. NIKHIL" required />
+                </div>
+              </div>
+              <div class="field">
+                <label for="adm-new-student-pin">PIN</label>
+                <input id="adm-new-student-pin" type="text" value="1234" />
+              </div>
+              <button type="submit" class="btn btn-primary">Add Student</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-header" style="margin-bottom: 10px;">
+              <div>
+                <h2>Bulk Import Students</h2>
+                <p class="muted">Paste from Excel or text: <code>RollNo &lt;Tab&gt; Name</code> (one per line).</p>
+              </div>
+            </div>
+            <form id="adm-bulk-student-form" class="stack-form">
+              <div class="field-row">
+                <div class="field">
+                  <label for="adm-bulk-group">Class / Batch</label>
+                  <select id="adm-bulk-group">
+                    <option value="">No specific class</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="adm-bulk-pin-mode">Default Login PIN</label>
+                  <select id="adm-bulk-pin-mode">
+                    <option value="fixed">Fixed PIN (below)</option>
+                    <option value="rollno">Same as Roll No.</option>
+                  </select>
+                </div>
+              </div>
+              <div id="adm-bulk-fixed-pin-wrap" class="field">
+                <label for="adm-bulk-pin">PIN for Imported Students</label>
+                <input id="adm-bulk-pin" type="text" value="1234" />
+              </div>
+              <div class="field">
+                <label for="adm-bulk-textarea">Student List <span id="adm-bulk-count" class="muted">(0 detected)</span></label>
+                <textarea id="adm-bulk-textarea" class="bulk-textarea" rows="5" placeholder="24002001&#9;NIKHIL&#10;24002002&#9;SUKHJIT KAUR"></textarea>
+              </div>
+              <button type="submit" class="btn btn-primary">Import Students</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="card table-card">
+          <div class="card-header">
+            <div>
+              <h2>Student Accounts &amp; PIN Management</h2>
+              <p class="muted">Filter by class, reset student PINs, or remove students.</p>
+            </div>
+            <div class="filter-row">
+              <select id="adm-student-group-filter" class="compact-select">
+                <option value="all">All Classes</option>
+              </select>
+              <input id="adm-student-search" class="compact-input" type="search" placeholder="Search name or Roll No..." />
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Roll No.</th>
+                  <th>Name</th>
+                  <th>Class</th>
+                  <th>PIN</th>
+                  <th>Overall</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="adm-students-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Teacher Change Password Modal -->
+  <div id="change-password-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cp-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="cp-modal-title">Change Password</h2>
+          <p class="muted">Update your teacher login passcode.</p>
+        </div>
+        <button id="close-cp-modal" class="btn btn-ghost btn-sm" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="change-password-form" class="stack-form">
+        <div class="field">
+          <label for="cp-current">Current Password</label>
+          <input id="cp-current" type="password" autocomplete="current-password" required />
+        </div>
+        <div class="field">
+          <label for="cp-new">New Password</label>
+          <input id="cp-new" type="password" minlength="4" autocomplete="new-password" required />
+        </div>
+        <div class="field">
+          <label for="cp-confirm">Confirm New Password</label>
+          <input id="cp-confirm" type="password" minlength="4" autocomplete="new-password" required />
+        </div>
+        <p id="cp-error" class="form-error hidden"></p>
+        <div class="modal-actions">
+          <button id="cancel-cp-modal" type="button" class="btn btn-outline">Cancel</button>
+          <button type="submit" class="btn btn-primary">Update Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

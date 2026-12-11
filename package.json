@@ -1,0 +1,16 @@
+{
+  "name": "classpulse-attendance",
+  "version": "1.0.0",
+  "description": "Simple attendance tracker for teachers and personal attendance portal for students",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "pg": "^8.23.1"
+  }
+}
