@@ -23,11 +23,84 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon'
 };
 
-function sendJSON(res, statusCode, payload) {
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'same-origin'
+};
+
+function getClientIp(req) {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    return xff.split(',')[0].trim();
+  }
+  return req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : 'unknown';
+}
+
+function createRateLimiter({ windowMs, max }) {
+  const buckets = new Map();
+  const timer = setInterval(() => {
+    const now = Date.now();
+    for (const [k, v] of buckets.entries()) {
+      if (v.resetAt <= now) buckets.delete(k);
+    }
+  }, Math.min(windowMs, 5 * 60 * 1000));
+  if (timer.unref) timer.unref();
+
+  function getBucket(key) {
+    const now = Date.now();
+    let entry = buckets.get(key);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + windowMs };
+      buckets.set(key, entry);
+    }
+    return entry;
+  }
+
+  return {
+    consume(key) {
+      const entry = getBucket(key);
+      entry.count += 1;
+      const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - Date.now()) / 1000));
+      return {
+        allowed: entry.count <= max,
+        remaining: Math.max(0, max - entry.count),
+        retryAfterSec
+      };
+    },
+    isBlocked(key) {
+      const entry = buckets.get(key);
+      if (!entry || entry.resetAt <= Date.now()) return { blocked: false, retryAfterSec: 0 };
+      const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - Date.now()) / 1000));
+      return { blocked: entry.count >= max, retryAfterSec };
+    },
+    reset(key) {
+      buckets.delete(key);
+    }
+  };
+}
+
+const apiLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 180 });
+const authIpLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 40 });
+const authFailLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 8 });
+
+function sendRateLimited(res, retryAfterSec, message) {
+  const mins = Math.max(1, Math.ceil(retryAfterSec / 60));
+  return sendJSON(
+    res,
+    429,
+    { error: message || `Too many attempts. Please try again in ${mins} minute(s).` },
+    { 'Retry-After': String(retryAfterSec) }
+  );
+}
+
+function sendJSON(res, statusCode, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
+    ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store'
+    'Cache-Control': 'no-store',
+    ...extraHeaders
   });
   res.end(body);
   return true;
@@ -209,6 +282,12 @@ async function handleApi(req, res, parsedUrl) {
   }
 
   if (req.method === 'POST' && pathname === '/api/login') {
+    const ip = getClientIp(req);
+    const ipCheck = authIpLimiter.consume(ip);
+    if (!ipCheck.allowed) {
+      return sendRateLimited(res, ipCheck.retryAfterSec, 'Too many login requests from this network. Please wait a few minutes.');
+    }
+
     const body = await parseBody(req);
     const state = await db.getFullState();
     const role = body.role;
@@ -216,10 +295,17 @@ async function handleApi(req, res, parsedUrl) {
     if (role === 'admin') {
       const username = String(body.username || '').trim().toLowerCase();
       const code = String(body.passcode || '').trim();
+      const failKey = `${ip}:admin:${username || 'unknown'}`;
+      const block = authFailLimiter.isBlocked(failKey);
+      if (block.blocked) return sendRateLimited(res, block.retryAfterSec);
+
       const expectedUser = String(state.admin.username || 'admin').toLowerCase();
       if (!username || username !== expectedUser || code !== state.admin.passcode) {
+        const failRes = authFailLimiter.consume(failKey);
+        if (!failRes.allowed) return sendRateLimited(res, failRes.retryAfterSec);
         return sendJSON(res, 401, { error: 'Invalid admin username or passcode.' });
       }
+      authFailLimiter.reset(failKey);
       return sendJSON(res, 200, {
         role: 'admin',
         user: { username: state.admin.username || 'admin', name: state.admin.name, title: 'Administrator' }
@@ -229,13 +315,20 @@ async function handleApi(req, res, parsedUrl) {
     if (role === 'teacher') {
       const username = String(body.username || '').trim().toLowerCase();
       const code = String(body.passcode || '').trim();
+      const failKey = `${ip}:teacher:${username || 'unknown'}`;
+      const block = authFailLimiter.isBlocked(failKey);
+      if (block.blocked) return sendRateLimited(res, block.retryAfterSec);
+
       const teacher = state.teachers.find((t) => {
         const matchUser = (t.username && t.username.toLowerCase() === username) || t.id.toLowerCase() === username;
         return matchUser && t.passcode === code;
       });
       if (!teacher) {
+        const failRes = authFailLimiter.consume(failKey);
+        if (!failRes.allowed) return sendRateLimited(res, failRes.retryAfterSec);
         return sendJSON(res, 401, { error: 'Invalid teacher username or passcode.' });
       }
+      authFailLimiter.reset(failKey);
       return sendJSON(res, 200, {
         role: 'teacher',
         user: {
@@ -251,13 +344,22 @@ async function handleApi(req, res, parsedUrl) {
     if (role === 'student') {
       const studentId = String(body.studentId || '').trim().toUpperCase();
       const pin = String(body.pin || '').trim();
+      const failKey = `${ip}:student:${studentId || 'unknown'}`;
+      const block = authFailLimiter.isBlocked(failKey);
+      if (block.blocked) return sendRateLimited(res, block.retryAfterSec);
+
       const student = state.students.find((s) => s.id.toUpperCase() === studentId);
       if (!student) {
+        const failRes = authFailLimiter.consume(failKey);
+        if (!failRes.allowed) return sendRateLimited(res, failRes.retryAfterSec);
         return sendJSON(res, 404, { error: `Roll No. "${studentId}" not found.` });
       }
       if (student.pin !== pin) {
+        const failRes = authFailLimiter.consume(failKey);
+        if (!failRes.allowed) return sendRateLimited(res, failRes.retryAfterSec);
         return sendJSON(res, 401, { error: 'Incorrect PIN.' });
       }
+      authFailLimiter.reset(failKey);
       return sendJSON(res, 200, {
         role: 'student',
         user: { id: student.id, name: student.name }
@@ -268,10 +370,17 @@ async function handleApi(req, res, parsedUrl) {
   }
 
   if (req.method === 'POST' && pathname === '/api/teacher/change-password') {
+    const ip = getClientIp(req);
+    const ipCheck = authIpLimiter.consume(ip);
+    if (!ipCheck.allowed) return sendRateLimited(res, ipCheck.retryAfterSec);
+
     const body = await parseBody(req);
     const teacherId = String(body.teacherId || '').trim().toUpperCase();
     const currentPasscode = String(body.currentPasscode || '').trim();
     const newPasscode = String(body.newPasscode || '').trim();
+    const failKey = `${ip}:teacher-cp:${teacherId || 'unknown'}`;
+    const block = authFailLimiter.isBlocked(failKey);
+    if (block.blocked) return sendRateLimited(res, block.retryAfterSec);
 
     if (!teacherId || !currentPasscode || !newPasscode) {
       return sendJSON(res, 400, { error: 'Current password and new password are required.' });
@@ -286,19 +395,29 @@ async function handleApi(req, res, parsedUrl) {
       return sendJSON(res, 404, { error: 'Teacher account not found.' });
     }
     if (teacher.passcode !== currentPasscode) {
+      const failRes = authFailLimiter.consume(failKey);
+      if (!failRes.allowed) return sendRateLimited(res, failRes.retryAfterSec);
       return sendJSON(res, 401, { error: 'Current password is incorrect.' });
     }
 
+    authFailLimiter.reset(failKey);
     teacher.passcode = newPasscode;
     await db.updateTeacher(teacher);
     return sendJSON(res, 200, { ok: true });
   }
 
   if (req.method === 'POST' && pathname === '/api/student/change-password') {
+    const ip = getClientIp(req);
+    const ipCheck = authIpLimiter.consume(ip);
+    if (!ipCheck.allowed) return sendRateLimited(res, ipCheck.retryAfterSec);
+
     const body = await parseBody(req);
     const studentId = String(body.studentId || '').trim().toUpperCase();
     const currentPin = String(body.currentPin || '').trim();
     const newPin = String(body.newPin || '').trim();
+    const failKey = `${ip}:student-cp:${studentId || 'unknown'}`;
+    const block = authFailLimiter.isBlocked(failKey);
+    if (block.blocked) return sendRateLimited(res, block.retryAfterSec);
 
     if (!studentId || !currentPin || !newPin) {
       return sendJSON(res, 400, { error: 'Current password/PIN and new password/PIN are required.' });
@@ -313,9 +432,12 @@ async function handleApi(req, res, parsedUrl) {
       return sendJSON(res, 404, { error: 'Student account not found.' });
     }
     if (student.pin !== currentPin) {
+      const failRes = authFailLimiter.consume(failKey);
+      if (!failRes.allowed) return sendRateLimited(res, failRes.retryAfterSec);
       return sendJSON(res, 401, { error: 'Current password/PIN is incorrect.' });
     }
 
+    authFailLimiter.reset(failKey);
     student.pin = newPin;
     await db.updateStudent(student);
     return sendJSON(res, 200, { ok: true });
@@ -737,7 +859,10 @@ function serveStatic(req, res, parsedUrl) {
       return res.end('Not found');
     }
     const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream'
+    });
     res.end(content);
   });
 }
@@ -748,6 +873,10 @@ async function startServer() {
   const server = http.createServer(async (req, res) => {
     const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     if (parsedUrl.pathname.startsWith('/api/')) {
+      const apiCheck = apiLimiter.consume(getClientIp(req));
+      if (!apiCheck.allowed) {
+        return sendRateLimited(res, apiCheck.retryAfterSec, 'Too many requests. Please slow down.');
+      }
       try {
         const handled = await handleApi(req, res, parsedUrl);
         if (!handled) {
