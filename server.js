@@ -127,12 +127,31 @@ function parseBody(req) {
   });
 }
 
+function getStudentGroupIds(student) {
+  if (Array.isArray(student.classGroupIds)) return student.classGroupIds;
+  return student.classGroupId ? [student.classGroupId] : [];
+}
+
+function subjectsForGroupIds(state, groupIds) {
+  if (!Array.isArray(groupIds) || groupIds.length === 0) {
+    return state.classes.filter((c) => !c.classGroupId).map((c) => c.id);
+  }
+  const set = new Set(groupIds);
+  return state.classes
+    .filter((c) => !c.classGroupId || set.has(c.classGroupId))
+    .map((c) => c.id);
+}
+
 function computeStudentStats(state, studentId) {
   const student = state.students.find((s) => s.id.toUpperCase() === studentId.toUpperCase());
   if (!student) return null;
 
   const enrolledSubjects = state.classes.filter((c) => student.classIds.includes(c.id));
-  const group = state.classGroups.find((g) => g.id === student.classGroupId);
+  const groupIds = getStudentGroupIds(student);
+  const groupNames = groupIds
+    .map((gid) => state.classGroups.find((g) => g.id === gid))
+    .filter(Boolean)
+    .map((g) => g.name);
   const history = [];
   const byClassMap = {};
 
@@ -201,8 +220,10 @@ function computeStudentStats(state, studentId) {
     student: {
       id: student.id,
       name: student.name,
-      classGroupId: student.classGroupId || '',
-      classGroupName: group ? group.name : '',
+      classGroupId: groupIds[0] || '',
+      classGroupIds: groupIds,
+      classGroupName: groupNames.join(', '),
+      classGroupNames: groupNames,
       classIds: student.classIds
     },
     summary: {
@@ -262,9 +283,12 @@ function parseBulkStudentsText(rawText) {
       if (m) {
         id = m[1].trim();
         name = m[2].trim();
+      } else {
+        id = trimmed;
+        name = '';
       }
     }
-    if (id && name) {
+    if (id) {
       parsed.push({ id: id.toUpperCase(), name: name.replace(/\s+/g, ' ').trim() });
     }
   }
@@ -460,12 +484,17 @@ async function handleApi(req, res, parsedUrl) {
 
     const studentsWithStats = state.students.map((s) => {
       const stats = computeStudentStats(state, s.id);
-      const grp = state.classGroups.find((g) => g.id === s.classGroupId);
+      const groupIds = getStudentGroupIds(s);
+      const groupNames = groupIds
+        .map((gid) => state.classGroups.find((g) => g.id === gid))
+        .filter(Boolean)
+        .map((g) => g.name);
       return {
         id: s.id,
         name: s.name,
-        classGroupId: s.classGroupId || '',
-        classGroupName: grp ? grp.name : '',
+        classGroupId: groupIds[0] || '',
+        classGroupIds: groupIds,
+        classGroupName: groupNames.join(', '),
         classIds: s.classIds,
         overallPercentage: stats.summary.percentage,
         totalSessions: stats.summary.totalSessions
@@ -487,19 +516,25 @@ async function handleApi(req, res, parsedUrl) {
     const state = await db.getFullState();
     const classGroups = state.classGroups.map((g) => ({
       ...g,
-      studentCount: state.students.filter((s) => s.classGroupId === g.id).length,
+      studentCount: state.students.filter((s) => getStudentGroupIds(s).includes(g.id)).length,
       subjectCount: state.classes.filter((c) => c.classGroupId === g.id).length
     }));
 
     const students = state.students.map((s) => {
       const stats = computeStudentStats(state, s.id);
-      const grp = state.classGroups.find((g) => g.id === s.classGroupId);
+      const groupIds = getStudentGroupIds(s);
+      const groupNames = groupIds
+        .map((gid) => state.classGroups.find((g) => g.id === gid))
+        .filter(Boolean)
+        .map((g) => g.name);
       return {
         id: s.id,
         name: s.name,
         pin: s.pin,
-        classGroupId: s.classGroupId || '',
-        classGroupName: grp ? grp.name : 'Unassigned',
+        classGroupId: groupIds[0] || '',
+        classGroupIds: groupIds,
+        classGroupNames: groupNames,
+        classGroupName: groupNames.length ? groupNames.join(', ') : 'Unassigned',
         classIds: s.classIds,
         overallPercentage: stats.summary.percentage,
         totalSessions: stats.summary.totalSessions,
@@ -570,10 +605,12 @@ async function handleApi(req, res, parsedUrl) {
     return sendJSON(res, 200, { ok: true });
   }
 
-  // Bulk Import Students
+  // Bulk Import Students (creates new students or assigns existing students to additional classes)
   if (req.method === 'POST' && pathname === '/api/admin/students/bulk') {
     const body = await parseBody(req);
-    const classGroupId = String(body.classGroupId || '').trim();
+    const targetGroupIds = Array.isArray(body.classGroupIds)
+      ? body.classGroupIds.map((g) => String(g).trim()).filter(Boolean)
+      : (body.classGroupId ? [String(body.classGroupId).trim()] : []);
     const pinMode = body.pinMode === 'rollno' ? 'rollno' : 'fixed';
     const fixedPin = String(body.pin || '1234').trim() || '1234';
     const parsedRows = Array.isArray(body.students)
@@ -585,41 +622,63 @@ async function handleApi(req, res, parsedUrl) {
     }
 
     const state = await db.getFullState();
-    const existingIds = new Set(state.students.map((s) => s.id.toUpperCase()));
-
-    // Enroll in all subjects belonging to the chosen classGroupId (or all ungrouped/all subjects if none chosen)
-    const targetSubjectIds = classGroupId
-      ? state.classes.filter((c) => !c.classGroupId || c.classGroupId === classGroupId).map((c) => c.id)
-      : state.classes.map((c) => c.id);
+    const byId = new Map(state.students.map((s) => [s.id.toUpperCase(), s]));
+    const targetSubjectIds = subjectsForGroupIds(state, targetGroupIds);
 
     const toInsert = [];
+    const toUpdate = [];
     const skippedIds = [];
+    const seenInBatch = new Set();
 
     for (const row of parsedRows) {
       const id = String(row.id || '').trim().toUpperCase();
       const name = String(row.name || '').trim().replace(/\s+/g, ' ');
-      if (!id || !name) continue;
-      if (existingIds.has(id)) {
+      if (!id || seenInBatch.has(id)) continue;
+      seenInBatch.add(id);
+
+      const existing = byId.get(id);
+      if (existing) {
+        const mergedGroups = [...new Set([...getStudentGroupIds(existing), ...targetGroupIds])];
+        const mergedSubjects = [...new Set([...(existing.classIds || []), ...targetSubjectIds])];
+        const updated = {
+          ...existing,
+          classGroupId: mergedGroups[0] || '',
+          classGroupIds: mergedGroups,
+          classIds: mergedSubjects
+        };
+        toUpdate.push(updated);
+        byId.set(id, updated);
+        continue;
+      }
+
+      if (!name) {
         skippedIds.push(id);
         continue;
       }
-      existingIds.add(id);
-      toInsert.push({
+
+      const created = {
         id,
         name,
         pin: pinMode === 'rollno' ? id : fixedPin,
-        classGroupId,
+        classGroupId: targetGroupIds[0] || '',
+        classGroupIds: [...targetGroupIds],
         classIds: [...targetSubjectIds]
-      });
+      };
+      toInsert.push(created);
+      byId.set(id, created);
     }
 
     if (toInsert.length > 0) {
       await db.createStudentsBulk(toInsert);
     }
+    if (toUpdate.length > 0) {
+      await db.updateStudentsBulk(toUpdate);
+    }
 
     return sendJSON(res, 201, {
       ok: true,
       addedCount: toInsert.length,
+      updatedCount: toUpdate.length,
       skippedCount: skippedIds.length,
       skippedIds
     });
@@ -696,7 +755,17 @@ async function handleApi(req, res, parsedUrl) {
 
     if (body.name !== undefined) student.name = String(body.name).trim() || student.name;
     if (body.pin !== undefined) student.pin = String(body.pin).trim() || student.pin;
-    if (body.classGroupId !== undefined) student.classGroupId = String(body.classGroupId).trim();
+    if (Array.isArray(body.classGroupIds)) {
+      const cleanGroups = [...new Set(body.classGroupIds.map((g) => String(g).trim()).filter(Boolean))];
+      student.classGroupIds = cleanGroups;
+      student.classGroupId = cleanGroups[0] || '';
+      student.classIds = subjectsForGroupIds(state, cleanGroups);
+    } else if (body.classGroupId !== undefined) {
+      const gid = String(body.classGroupId).trim();
+      student.classGroupId = gid;
+      student.classGroupIds = gid ? [gid] : [];
+      student.classIds = subjectsForGroupIds(state, student.classGroupIds);
+    }
     if (Array.isArray(body.classIds)) student.classIds = body.classIds;
     await db.updateStudent(student);
     return sendJSON(res, 200, { ok: true, student });
@@ -765,7 +834,9 @@ async function handleApi(req, res, parsedUrl) {
     const name = String(body.name || '').trim();
     let id = String(body.id || '').trim().toUpperCase();
     const pin = String(body.pin || '1234').trim() || '1234';
-    const classGroupId = String(body.classGroupId || '').trim();
+    const classGroupIds = Array.isArray(body.classGroupIds)
+      ? [...new Set(body.classGroupIds.map((g) => String(g).trim()).filter(Boolean))]
+      : (body.classGroupId ? [String(body.classGroupId).trim()] : []);
     const state = await db.getFullState();
 
     if (!name) {
@@ -786,14 +857,25 @@ async function handleApi(req, res, parsedUrl) {
 
     const classIds = Array.isArray(body.classIds) && body.classIds.length > 0
       ? body.classIds
-      : (classGroupId
-        ? state.classes.filter((c) => !c.classGroupId || c.classGroupId === classGroupId).map((c) => c.id)
-        : state.classes.map((c) => c.id));
+      : subjectsForGroupIds(state, classGroupIds);
 
-    const newStudent = await db.createStudent({ id, name, pin, classGroupId, classIds });
+    const newStudent = await db.createStudent({
+      id,
+      name,
+      pin,
+      classGroupId: classGroupIds[0] || '',
+      classGroupIds,
+      classIds
+    });
     return sendJSON(res, 201, {
       ok: true,
-      student: { id: newStudent.id, name: newStudent.name, classGroupId: newStudent.classGroupId, classIds: newStudent.classIds }
+      student: {
+        id: newStudent.id,
+        name: newStudent.name,
+        classGroupId: newStudent.classGroupId,
+        classGroupIds: newStudent.classGroupIds,
+        classIds: newStudent.classIds
+      }
     });
   }
 

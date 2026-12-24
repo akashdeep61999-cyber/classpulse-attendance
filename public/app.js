@@ -945,9 +945,12 @@
         if (m) {
           id = m[1].trim();
           name = m[2].trim();
+        } else {
+          id = trimmed;
+          name = '';
         }
       }
-      if (id && name) {
+      if (id) {
         parsed.push({ id: id.toUpperCase(), name: name.replace(/\s+/g, ' ').trim() });
       }
     }
@@ -979,10 +982,18 @@
     subjGroup.innerHTML = `<option value="">All Students (No specific class)</option>` + options;
     if (prevSubj) subjGroup.value = prevSubj;
 
-    const singleGroup = document.getElementById('adm-new-student-group');
-    const prevSingle = singleGroup.value;
-    singleGroup.innerHTML = `<option value="">No specific class</option>` + options;
-    if (prevSingle) singleGroup.value = prevSingle;
+    const singleChecks = document.getElementById('adm-new-student-groups');
+    const checkedBefore = new Set(Array.from(singleChecks.querySelectorAll('input[name="newStuGroup"]:checked')).map((el) => el.value));
+    if (groups.length === 0) {
+      singleChecks.innerHTML = `<p class="muted">No classes yet. Create classes in the Classes tab first.</p>`;
+    } else {
+      singleChecks.innerHTML = groups.map((g) => `
+        <label class="check-pill">
+          <input type="checkbox" name="newStuGroup" value="${escapeHtml(g.id)}" ${checkedBefore.has(g.id) ? 'checked' : ''} />
+          <span>${escapeHtml(g.name)}</span>
+        </label>
+      `).join('');
+    }
 
     const bulkGroup = document.getElementById('adm-bulk-group');
     const prevBulk = bulkGroup.value;
@@ -1259,7 +1270,8 @@
     const q = state.adminStudentSearch.trim().toLowerCase();
     const grpFilter = state.adminStudentGroupFilter;
     const filtered = students.filter((s) => {
-      const matchGroup = grpFilter === 'all' || s.classGroupId === grpFilter;
+      const stuGroups = Array.isArray(s.classGroupIds) ? s.classGroupIds : (s.classGroupId ? [s.classGroupId] : []);
+      const matchGroup = grpFilter === 'all' || stuGroups.includes(grpFilter);
       const matchSearch = !q || s.name.toLowerCase().includes(q) || s.id.toLowerCase().includes(q);
       return matchGroup && matchSearch;
     });
@@ -1272,15 +1284,22 @@
 
     tbody.innerHTML = filtered.map((s) => {
       const pillClass = s.overallPercentage >= 75 ? 'present' : (s.overallPercentage >= 60 ? 'late' : 'absent');
+      const groupNames = Array.isArray(s.classGroupNames) && s.classGroupNames.length
+        ? s.classGroupNames
+        : (s.classGroupName && s.classGroupName !== 'Unassigned' ? [s.classGroupName] : []);
+      const groupChips = groupNames.length
+        ? groupNames.map((n) => `<span class="code-chip">${escapeHtml(n)}</span>`).join('')
+        : '<span class="muted">Unassigned</span>';
       return `
         <tr data-adm-stu="${escapeHtml(s.id)}">
           <td class="mono">${escapeHtml(s.id)}</td>
           <td><strong>${escapeHtml(s.name)}</strong></td>
-          <td><span class="code-chip">${escapeHtml(s.classGroupName || 'Unassigned')}</span></td>
+          <td><div class="badge-list">${groupChips}</div></td>
           <td><input type="text" class="inline-pin-input" value="${escapeHtml(s.pin)}" aria-label="PIN for ${escapeHtml(s.name)}" /></td>
           <td><span class="status-pill ${pillClass}">${s.overallPercentage}%</span></td>
           <td>
-            <div style="display:flex; gap:6px;">
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-outline btn-sm" data-edit-stu-classes="${escapeHtml(s.id)}">Classes</button>
               <button type="button" class="btn btn-outline btn-sm" data-save-pin="${escapeHtml(s.id)}">Save PIN</button>
               <button type="button" class="btn btn-danger-ghost" data-adm-del-stu="${escapeHtml(s.id)}">Remove</button>
             </div>
@@ -1302,14 +1321,14 @@
 
   document.getElementById('adm-add-student-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const classGroupId = document.getElementById('adm-new-student-group').value;
+    const classGroupIds = Array.from(document.querySelectorAll('input[name="newStuGroup"]:checked')).map((el) => el.value);
     const name = document.getElementById('adm-new-student-name').value.trim();
     const id = document.getElementById('adm-new-student-id').value.trim();
     const pin = document.getElementById('adm-new-student-pin').value.trim() || '1234';
     try {
       const res = await apiRequest('/api/students', {
         method: 'POST',
-        body: JSON.stringify({ name, id, pin, classGroupId })
+        body: JSON.stringify({ name, id, pin, classGroupIds })
       });
       e.target.reset();
       document.getElementById('adm-new-student-pin').value = '1234';
@@ -1339,7 +1358,7 @@
     const students = parseBulkText(text);
 
     if (students.length === 0) {
-      showToast('Paste at least one valid line (Roll No. and Name).', true);
+      showToast('Paste at least one valid line (Roll No. and Name, or Roll No. for existing students).', true);
       return;
     }
 
@@ -1350,8 +1369,42 @@
       });
       document.getElementById('adm-bulk-textarea').value = '';
       document.getElementById('adm-bulk-count').textContent = '(0 detected)';
-      const skipMsg = res.skippedCount ? ` (${res.skippedCount} duplicate skipped)` : '';
-      showToast(`Imported ${res.addedCount} student(s)${skipMsg}`);
+      const parts = [];
+      if (res.addedCount) parts.push(`Imported ${res.addedCount} new`);
+      if (res.updatedCount) parts.push(`updated ${res.updatedCount} existing`);
+      if (res.skippedCount) parts.push(`${res.skippedCount} skipped (missing name)`);
+      showToast(parts.join(', ') || 'No changes made');
+      await loadAdminPanel();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  const stuClassesModal = document.getElementById('stu-classes-modal');
+  let editingClassesStudentId = '';
+
+  function closeStuClassesModal() {
+    stuClassesModal.classList.add('hidden');
+    editingClassesStudentId = '';
+  }
+
+  document.getElementById('close-stu-classes-modal').addEventListener('click', closeStuClassesModal);
+  document.getElementById('cancel-stu-classes-modal').addEventListener('click', closeStuClassesModal);
+  stuClassesModal.addEventListener('click', (e) => {
+    if (e.target === stuClassesModal) closeStuClassesModal();
+  });
+
+  document.getElementById('stu-classes-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!editingClassesStudentId) return;
+    const classGroupIds = Array.from(document.querySelectorAll('input[name="editStuGroup"]:checked')).map((el) => el.value);
+    try {
+      await apiRequest(`/api/admin/students/${encodeURIComponent(editingClassesStudentId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ classGroupIds })
+      });
+      showToast(`Updated classes for ${editingClassesStudentId}`);
+      closeStuClassesModal();
       await loadAdminPanel();
     } catch (err) {
       showToast(err.message, true);
@@ -1359,6 +1412,29 @@
   });
 
   document.getElementById('adm-students-tbody').addEventListener('click', async (e) => {
+    const classesBtn = e.target.closest('[data-edit-stu-classes]');
+    if (classesBtn) {
+      const id = classesBtn.dataset.editStuClasses;
+      const stu = state.adminData.students.find((s) => s.id === id);
+      if (!stu) return;
+      editingClassesStudentId = id;
+      document.getElementById('stu-classes-modal-title').textContent = `Classes for ${stu.name} (${stu.id})`;
+      const currentSet = new Set(Array.isArray(stu.classGroupIds) ? stu.classGroupIds : []);
+      const checksEl = document.getElementById('stu-classes-checks');
+      if (state.adminData.classGroups.length === 0) {
+        checksEl.innerHTML = `<p class="muted">No classes created yet.</p>`;
+      } else {
+        checksEl.innerHTML = state.adminData.classGroups.map((g) => `
+          <label class="check-pill">
+            <input type="checkbox" name="editStuGroup" value="${escapeHtml(g.id)}" ${currentSet.has(g.id) ? 'checked' : ''} />
+            <span>${escapeHtml(g.name)}</span>
+          </label>
+        `).join('');
+      }
+      stuClassesModal.classList.remove('hidden');
+      return;
+    }
+
     const saveBtn = e.target.closest('[data-save-pin]');
     if (saveBtn) {
       const id = saveBtn.dataset.savePin;

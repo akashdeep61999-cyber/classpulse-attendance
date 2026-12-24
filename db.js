@@ -83,6 +83,17 @@ function readJsonDB() {
       }
     });
   }
+  if (Array.isArray(db.students)) {
+    db.students.forEach((s) => {
+      if (!Array.isArray(s.classGroupIds)) {
+        s.classGroupIds = s.classGroupId ? [s.classGroupId] : [];
+        changed = true;
+      }
+    });
+  } else {
+    db.students = [];
+    changed = true;
+  }
   if (changed) writeJsonDB(db);
   return db;
 }
@@ -134,10 +145,12 @@ async function initPostgresDB() {
         name TEXT NOT NULL,
         pin TEXT NOT NULL DEFAULT '1234',
         class_group_id TEXT DEFAULT '',
+        class_group_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
         class_ids JSONB NOT NULL DEFAULT '[]'::jsonb
       );
 
       ALTER TABLE students ADD COLUMN IF NOT EXISTS class_group_id TEXT DEFAULT '';
+      ALTER TABLE students ADD COLUMN IF NOT EXISTS class_group_ids JSONB NOT NULL DEFAULT '[]'::jsonb;
 
       CREATE TABLE IF NOT EXISTS attendance_records (
         id TEXT PRIMARY KEY,
@@ -184,7 +197,7 @@ async function getFullState() {
     p.query('SELECT id, name FROM class_groups ORDER BY name ASC'),
     p.query('SELECT id, username, name, department, passcode, class_ids FROM teachers ORDER BY id ASC'),
     p.query('SELECT id, name, code, schedule, class_group_id FROM classes ORDER BY code ASC'),
-    p.query('SELECT id, name, pin, class_group_id, class_ids FROM students ORDER BY id ASC'),
+    p.query('SELECT id, name, pin, class_group_id, class_group_ids, class_ids FROM students ORDER BY id ASC'),
     p.query('SELECT id, class_id, date, time, updated_at, entries FROM attendance_records ORDER BY date DESC')
   ]);
 
@@ -210,13 +223,19 @@ async function getFullState() {
       schedule: c.schedule,
       classGroupId: c.class_group_id || ''
     })),
-    students: studentsRes.rows.map((r) => ({
-      id: r.id,
-      name: r.name,
-      pin: r.pin,
-      classGroupId: r.class_group_id || '',
-      classIds: Array.isArray(r.class_ids) ? r.class_ids : []
-    })),
+    students: studentsRes.rows.map((r) => {
+      const groupIds = Array.isArray(r.class_group_ids) && r.class_group_ids.length > 0
+        ? r.class_group_ids
+        : (r.class_group_id ? [r.class_group_id] : []);
+      return {
+        id: r.id,
+        name: r.name,
+        pin: r.pin,
+        classGroupId: groupIds[0] || '',
+        classGroupIds: groupIds,
+        classIds: Array.isArray(r.class_ids) ? r.class_ids : []
+      };
+    }),
     records: recordsRes.rows.map((r) => ({
       id: r.id,
       classId: r.class_id,
@@ -251,7 +270,12 @@ async function deleteClassGroup(groupId) {
       if (c.classGroupId === removedId) c.classGroupId = '';
     });
     db.students.forEach((s) => {
-      if (s.classGroupId === removedId) s.classGroupId = '';
+      if (Array.isArray(s.classGroupIds)) {
+        s.classGroupIds = s.classGroupIds.filter((id) => id !== removedId);
+      }
+      if (s.classGroupId === removedId) {
+        s.classGroupId = (s.classGroupIds && s.classGroupIds[0]) || '';
+      }
     });
     writeJsonDB(db);
     return true;
@@ -268,6 +292,13 @@ async function deleteClassGroup(groupId) {
     const removedId = delRes.rows[0].id;
     await client.query("UPDATE classes SET class_group_id = '' WHERE class_group_id = $1", [removedId]);
     await client.query("UPDATE students SET class_group_id = '' WHERE class_group_id = $1", [removedId]);
+    await client.query(
+      `UPDATE students SET class_group_ids = COALESCE(
+        (SELECT jsonb_agg(elem) FROM jsonb_array_elements_text(class_group_ids) elem WHERE elem <> $1),
+        '[]'::jsonb
+      )`,
+      [removedId]
+    );
     await client.query('COMMIT');
     return true;
   } catch (err) {
@@ -301,39 +332,87 @@ async function upsertAttendanceRecord(record) {
 }
 
 async function createStudent(student) {
+  const groupIds = Array.isArray(student.classGroupIds)
+    ? student.classGroupIds
+    : (student.classGroupId ? [student.classGroupId] : []);
+  const primaryGroupId = groupIds[0] || '';
+
   if (!isPostgresEnabled()) {
     const db = readJsonDB();
-    db.students.push(student);
+    db.students.push({ ...student, classGroupId: primaryGroupId, classGroupIds: groupIds });
     writeJsonDB(db);
-    return student;
+    return { ...student, classGroupId: primaryGroupId, classGroupIds: groupIds };
   }
 
   await getPool().query(
-    'INSERT INTO students (id, name, pin, class_group_id, class_ids) VALUES ($1, $2, $3, $4, $5::jsonb)',
-    [student.id, student.name, student.pin, student.classGroupId || '', JSON.stringify(student.classIds)]
+    'INSERT INTO students (id, name, pin, class_group_id, class_group_ids, class_ids) VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)',
+    [student.id, student.name, student.pin, primaryGroupId, JSON.stringify(groupIds), JSON.stringify(student.classIds)]
   );
-  return student;
+  return { ...student, classGroupId: primaryGroupId, classGroupIds: groupIds };
 }
 
 async function createStudentsBulk(studentsList) {
+  const normalized = studentsList.map((s) => {
+    const groupIds = Array.isArray(s.classGroupIds)
+      ? s.classGroupIds
+      : (s.classGroupId ? [s.classGroupId] : []);
+    return { ...s, classGroupId: groupIds[0] || '', classGroupIds: groupIds };
+  });
+
   if (!isPostgresEnabled()) {
     const db = readJsonDB();
-    db.students.push(...studentsList);
+    db.students.push(...normalized);
     writeJsonDB(db);
-    return studentsList;
+    return normalized;
   }
 
   const client = await getPool().connect();
   try {
     await client.query('BEGIN');
-    for (const s of studentsList) {
+    for (const s of normalized) {
       await client.query(
-        'INSERT INTO students (id, name, pin, class_group_id, class_ids) VALUES ($1, $2, $3, $4, $5::jsonb)',
-        [s.id, s.name, s.pin, s.classGroupId || '', JSON.stringify(s.classIds)]
+        'INSERT INTO students (id, name, pin, class_group_id, class_group_ids, class_ids) VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)',
+        [s.id, s.name, s.pin, s.classGroupId, JSON.stringify(s.classGroupIds), JSON.stringify(s.classIds)]
       );
     }
     await client.query('COMMIT');
-    return studentsList;
+    return normalized;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function updateStudentsBulk(studentsList) {
+  if (!studentsList.length) return [];
+  const normalized = studentsList.map((s) => {
+    const groupIds = Array.isArray(s.classGroupIds)
+      ? s.classGroupIds
+      : (s.classGroupId ? [s.classGroupId] : []);
+    return { ...s, classGroupId: groupIds[0] || '', classGroupIds: groupIds };
+  });
+
+  if (!isPostgresEnabled()) {
+    const db = readJsonDB();
+    const byId = new Map(normalized.map((s) => [s.id.toUpperCase(), s]));
+    db.students = db.students.map((existing) => byId.get(existing.id.toUpperCase()) || existing);
+    writeJsonDB(db);
+    return normalized;
+  }
+
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    for (const s of normalized) {
+      await client.query(
+        'UPDATE students SET name = $2, pin = $3, class_group_id = $4, class_group_ids = $5::jsonb, class_ids = $6::jsonb WHERE id = $1',
+        [s.id, s.name, s.pin, s.classGroupId, JSON.stringify(s.classGroupIds), JSON.stringify(s.classIds)]
+      );
+    }
+    await client.query('COMMIT');
+    return normalized;
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;
@@ -343,19 +422,25 @@ async function createStudentsBulk(studentsList) {
 }
 
 async function updateStudent(student) {
+  const groupIds = Array.isArray(student.classGroupIds)
+    ? student.classGroupIds
+    : (student.classGroupId ? [student.classGroupId] : []);
+  const primaryGroupId = groupIds[0] || '';
+  const updated = { ...student, classGroupId: primaryGroupId, classGroupIds: groupIds };
+
   if (!isPostgresEnabled()) {
     const db = readJsonDB();
     const idx = db.students.findIndex((s) => s.id === student.id);
-    if (idx >= 0) db.students[idx] = student;
+    if (idx >= 0) db.students[idx] = updated;
     writeJsonDB(db);
-    return student;
+    return updated;
   }
 
   await getPool().query(
-    'UPDATE students SET name = $2, pin = $3, class_group_id = $4, class_ids = $5::jsonb WHERE id = $1',
-    [student.id, student.name, student.pin, student.classGroupId || '', JSON.stringify(student.classIds)]
+    'UPDATE students SET name = $2, pin = $3, class_group_id = $4, class_group_ids = $5::jsonb, class_ids = $6::jsonb WHERE id = $1',
+    [updated.id, updated.name, updated.pin, updated.classGroupId, JSON.stringify(updated.classGroupIds), JSON.stringify(updated.classIds)]
   );
-  return student;
+  return updated;
 }
 
 async function deleteStudent(studentId) {
@@ -442,7 +527,8 @@ async function createClass(cls) {
     const db = readJsonDB();
     db.classes.push(cls);
     db.students.forEach((s) => {
-      const matchesGroup = !cls.classGroupId || !s.classGroupId || s.classGroupId === cls.classGroupId;
+      const groupIds = Array.isArray(s.classGroupIds) ? s.classGroupIds : (s.classGroupId ? [s.classGroupId] : []);
+      const matchesGroup = !cls.classGroupId || groupIds.length === 0 || groupIds.includes(cls.classGroupId);
       if (matchesGroup && !s.classIds.includes(cls.id)) {
         s.classIds.push(cls.id);
       }
@@ -461,7 +547,8 @@ async function createClass(cls) {
     if (cls.classGroupId) {
       await client.query(
         `UPDATE students SET class_ids = class_ids || to_jsonb($1::text)
-         WHERE (class_group_id = $2 OR class_group_id = '') AND NOT (class_ids @> to_jsonb($1::text))`,
+         WHERE (class_group_ids @> to_jsonb($2::text) OR jsonb_array_length(class_group_ids) = 0)
+           AND NOT (class_ids @> to_jsonb($1::text))`,
         [cls.id, cls.classGroupId]
       );
     } else {
@@ -557,6 +644,7 @@ module.exports = {
   upsertAttendanceRecord,
   createStudent,
   createStudentsBulk,
+  updateStudentsBulk,
   updateStudent,
   deleteStudent,
   createTeacher,

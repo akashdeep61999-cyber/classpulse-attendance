@@ -592,10 +592,8 @@
             </div>
             <form id="adm-add-student-form" class="stack-form">
               <div class="field">
-                <label for="adm-new-student-group">Class / Batch</label>
-                <select id="adm-new-student-group">
-                  <option value="">No specific class</option>
-                </select>
+                <label>Classes / Batches</label>
+                <div id="adm-new-student-groups" class="checkbox-grid"></div>
               </div>
               <div class="field-row">
                 <div class="field">
@@ -619,7 +617,7 @@
             <div class="card-header" style="margin-bottom: 10px;">
               <div>
                 <h2>Bulk Import Students</h2>
-                <p class="muted">Paste from Excel or text: <code>RollNo &lt;Tab&gt; Name</code> (one per line).</p>
+                <p class="muted">Paste <code>RollNo &lt;Tab&gt; Name</code> (or just <code>RollNo</code> to add existing students to a Lab G1/G2 class — keeps their same PIN).</p>
               </div>
             </div>
             <form id="adm-bulk-student-form" class="stack-form">
@@ -683,6 +681,29 @@
       </div>
     </div>
   </section>
+
+  <!-- Edit Student Classes Modal -->
+  <div id="stu-classes-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="stu-classes-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="stu-classes-modal-title">Edit Student Classes</h2>
+          <p id="stu-classes-modal-sub" class="muted">Select all classes and lab groups for this student.</p>
+        </div>
+        <button id="close-stu-classes-modal" class="btn btn-ghost btn-sm" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="stu-classes-form" class="stack-form">
+        <div class="field">
+          <label>Assigned Classes / Batches</label>
+          <div id="stu-classes-checks" class="checkbox-grid"></div>
+        </div>
+        <div class="modal-actions">
+          <button id="cancel-stu-classes-modal" type="button" class="btn btn-outline">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Classes</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- Teacher Change Password Modal -->
   <div id="change-password-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cp-modal-title">
