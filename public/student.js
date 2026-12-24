@@ -45,14 +45,55 @@
     setTimeout(() => el.remove(), 3200);
   }
 
+  let activeRequests = 0;
+  function beginLoading() {
+    activeRequests += 1;
+    const loader = document.getElementById('global-loader');
+    const pill = document.getElementById('processing-pill');
+    if (loader) loader.classList.remove('hidden');
+    if (pill) pill.classList.remove('hidden');
+  }
+
+  function endLoading() {
+    activeRequests = Math.max(0, activeRequests - 1);
+    if (activeRequests === 0) {
+      const loader = document.getElementById('global-loader');
+      const pill = document.getElementById('processing-pill');
+      if (loader) loader.classList.add('hidden');
+      if (pill) pill.classList.add('hidden');
+    }
+  }
+
+  async function withBtnLoading(btn, loadingText, fn) {
+    if (!btn) return fn();
+    if (btn.disabled) return;
+    const prevHtml = btn.innerHTML;
+    const prevDisabled = btn.disabled;
+    btn.disabled = true;
+    btn.classList.add('is-loading');
+    btn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span><span>${escapeHtml(loadingText)}</span>`;
+    try {
+      return await fn();
+    } finally {
+      btn.classList.remove('is-loading');
+      btn.innerHTML = prevHtml;
+      btn.disabled = prevDisabled;
+    }
+  }
+
   async function apiRequest(url, options = {}) {
-    const res = await fetch(url, {
-      headers: { 'Content-Type': 'application/json' },
-      ...options
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Request failed');
-    return data;
+    beginLoading();
+    try {
+      const res = await fetch(url, {
+        headers: { 'Content-Type': 'application/json' },
+        ...options
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Request failed');
+      return data;
+    } finally {
+      endLoading();
+    }
   }
 
   const authView = document.getElementById('auth-view');
@@ -66,18 +107,21 @@
     authError.classList.add('hidden');
     const studentId = document.getElementById('student-id-input').value.trim();
     const pin = document.getElementById('student-pin-input').value.trim();
-    try {
-      const session = await apiRequest('/api/login', {
-        method: 'POST',
-        body: JSON.stringify({ role: 'student', studentId, pin })
-      });
-      state.session = session;
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
-      await renderPortal();
-    } catch (err) {
-      authError.textContent = err.message;
-      authError.classList.remove('hidden');
-    }
+    const submitBtn = loginForm.querySelector('[type="submit"]');
+    await withBtnLoading(submitBtn, 'Signing in...', async () => {
+      try {
+        const session = await apiRequest('/api/login', {
+          method: 'POST',
+          body: JSON.stringify({ role: 'student', studentId, pin })
+        });
+        state.session = session;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+        await renderPortal();
+      } catch (err) {
+        authError.textContent = err.message;
+        authError.classList.remove('hidden');
+      }
+    });
   });
 
   document.getElementById('logout-btn').addEventListener('click', () => {
@@ -122,21 +166,24 @@
       return;
     }
 
-    try {
-      await apiRequest('/api/student/change-password', {
-        method: 'POST',
-        body: JSON.stringify({
-          studentId: state.session && state.session.user ? state.session.user.id : '',
-          currentPin,
-          newPin
-        })
-      });
-      closeStuCpModal();
-      showToast('Password / PIN updated successfully');
-    } catch (err) {
-      stuCpError.textContent = err.message;
-      stuCpError.classList.remove('hidden');
-    }
+    const submitBtn = stuCpForm.querySelector('[type="submit"]');
+    await withBtnLoading(submitBtn, 'Updating...', async () => {
+      try {
+        await apiRequest('/api/student/change-password', {
+          method: 'POST',
+          body: JSON.stringify({
+            studentId: state.session && state.session.user ? state.session.user.id : '',
+            currentPin,
+            newPin
+          })
+        });
+        closeStuCpModal();
+        showToast('Password / PIN updated successfully');
+      } catch (err) {
+        stuCpError.textContent = err.message;
+        stuCpError.classList.remove('hidden');
+      }
+    });
   });
 
   async function renderPortal() {

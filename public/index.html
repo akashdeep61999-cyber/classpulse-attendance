@@ -10,6 +10,13 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <div id="global-loader" class="global-loader hidden" aria-hidden="true">
+    <div class="global-loader-bar"></div>
+  </div>
+  <div id="processing-pill" class="processing-pill hidden" role="status" aria-live="polite">
+    <span class="spinner-dot"></span>
+    <span>Processing...</span>
+  </div>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <!-- Top Navbar (shown when logged in) -->
@@ -502,11 +509,17 @@
           <div class="card">
             <div class="card-header">
               <div>
-                <h2>Manage Subjects</h2>
+                <h2>Manage Subjects (<span id="adm-subjects-count">0</span>)</h2>
                 <p class="muted">View enrolled students or delete unused subjects.</p>
               </div>
+              <div class="inline-actions">
+                <select id="adm-subject-group-filter" class="inline-select">
+                  <option value="all">All Classes</option>
+                </select>
+                <input id="adm-subject-search" type="search" placeholder="Search code or subject..." />
+              </div>
             </div>
-            <div id="adm-classes-list" class="classes-list"></div>
+            <div id="adm-classes-list" class="classes-list classes-list-scroll"></div>
           </div>
         </div>
       </div>
@@ -749,6 +762,32 @@
           <button type="submit" class="btn btn-primary">Update Password</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Subject Enrolled Students Modal -->
+  <div id="subj-students-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-card-wide">
+      <div class="card-header">
+        <div>
+          <h3 id="subj-students-title">Enrolled Students</h3>
+          <p id="subj-students-sub" class="muted"></p>
+        </div>
+        <button id="close-subj-students-modal" type="button" class="btn btn-outline">Close</button>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Sr. No.</th>
+              <th>Roll No.</th>
+              <th>Student Name</th>
+              <th>Classes</th>
+            </tr>
+          </thead>
+          <tbody id="subj-students-tbody"></tbody>
+        </table>
+      </div>
     </div>
   </div>
 

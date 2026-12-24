@@ -18,6 +18,8 @@
     searchQuery: '',
     adminStudentSearch: '',
     adminStudentGroupFilter: 'all',
+    adminSubjectSearch: '',
+    adminSubjectGroupFilter: 'all',
     draftEntries: {},
     hasUnsavedChanges: false
   };
@@ -138,15 +140,56 @@
     };
   }
 
+  let activeRequests = 0;
+  function beginLoading() {
+    activeRequests += 1;
+    const loader = document.getElementById('global-loader');
+    const pill = document.getElementById('processing-pill');
+    if (loader) loader.classList.remove('hidden');
+    if (pill) pill.classList.remove('hidden');
+  }
+
+  function endLoading() {
+    activeRequests = Math.max(0, activeRequests - 1);
+    if (activeRequests === 0) {
+      const loader = document.getElementById('global-loader');
+      const pill = document.getElementById('processing-pill');
+      if (loader) loader.classList.add('hidden');
+      if (pill) pill.classList.add('hidden');
+    }
+  }
+
+  async function withBtnLoading(btn, loadingText, fn) {
+    if (!btn) return fn();
+    if (btn.disabled) return;
+    const prevHtml = btn.innerHTML;
+    const prevDisabled = btn.disabled;
+    btn.disabled = true;
+    btn.classList.add('is-loading');
+    btn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span><span>${escapeHtml(loadingText)}</span>`;
+    try {
+      return await fn();
+    } finally {
+      btn.classList.remove('is-loading');
+      btn.innerHTML = prevHtml;
+      btn.disabled = prevDisabled;
+    }
+  }
+
   async function apiRequest(url, options = {}) {
     if (!IS_FILE_MODE) {
-      const res = await fetch(url, {
-        headers: { 'Content-Type': 'application/json' },
-        ...options
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Request failed');
-      return data;
+      beginLoading();
+      try {
+        const res = await fetch(url, {
+          headers: { 'Content-Type': 'application/json' },
+          ...options
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Request failed');
+        return data;
+      } finally {
+        endLoading();
+      }
     }
 
     // file:// fallback
@@ -324,34 +367,44 @@
   tabRoleTeacher.addEventListener('click', () => switchAuthRole('teacher'));
   tabRoleAdmin.addEventListener('click', () => switchAuthRole('admin'));
 
-  async function performLogin(payload, errorEl) {
+  async function performLogin(payload, errorEl, submitBtn) {
     errorEl.classList.add('hidden');
-    try {
-      const session = await apiRequest('/api/login', {
-        method: 'POST',
-        body: JSON.stringify(payload)
-      });
-      state.session = session;
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
-      await renderApp();
-    } catch (err) {
-      errorEl.textContent = err.message;
-      errorEl.classList.remove('hidden');
-    }
+    await withBtnLoading(submitBtn, 'Signing in...', async () => {
+      try {
+        const session = await apiRequest('/api/login', {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+        state.session = session;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+        await renderApp();
+      } catch (err) {
+        errorEl.textContent = err.message;
+        errorEl.classList.remove('hidden');
+      }
+    });
   }
 
   teacherLoginForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const username = document.getElementById('teacher-username').value;
     const passcode = document.getElementById('teacher-passcode').value;
-    performLogin({ role: 'teacher', username, passcode }, document.getElementById('teacher-auth-error'));
+    performLogin(
+      { role: 'teacher', username, passcode },
+      document.getElementById('teacher-auth-error'),
+      e.target.querySelector('[type="submit"]')
+    );
   });
 
   adminLoginForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const username = document.getElementById('admin-username').value;
     const passcode = document.getElementById('admin-passcode').value;
-    performLogin({ role: 'admin', username, passcode }, document.getElementById('admin-auth-error'));
+    performLogin(
+      { role: 'admin', username, passcode },
+      document.getElementById('admin-auth-error'),
+      e.target.querySelector('[type="submit"]')
+    );
   });
 
   document.getElementById('logout-btn').addEventListener('click', () => {
@@ -601,28 +654,27 @@
 
   document.getElementById('save-attendance-btn').addEventListener('click', async () => {
     const btn = document.getElementById('save-attendance-btn');
-    btn.disabled = true;
-    try {
-      const res = await apiRequest('/api/attendance', {
-        method: 'POST',
-        body: JSON.stringify({
-          recordId: state.editingRecordId,
-          classId: state.selectedClassId,
-          date: state.selectedDate,
-          time: state.selectedTime,
-          entries: state.draftEntries
-        })
-      });
-      state.editingRecordId = res.record ? res.record.id : state.editingRecordId;
-      state.hasUnsavedChanges = false;
-      const timeLabel = state.selectedTime ? ` at ${formatDisplayTime(state.selectedTime)}` : '';
-      showToast(`Attendance saved for ${formatDisplayDate(state.selectedDate)}${timeLabel}`);
-      await loadTeacherDashboard();
-    } catch (err) {
-      showToast(err.message, true);
-    } finally {
-      btn.disabled = false;
-    }
+    await withBtnLoading(btn, 'Saving...', async () => {
+      try {
+        const res = await apiRequest('/api/attendance', {
+          method: 'POST',
+          body: JSON.stringify({
+            recordId: state.editingRecordId,
+            classId: state.selectedClassId,
+            date: state.selectedDate,
+            time: state.selectedTime,
+            entries: state.draftEntries
+          })
+        });
+        state.editingRecordId = res.record ? res.record.id : state.editingRecordId;
+        state.hasUnsavedChanges = false;
+        const timeLabel = state.selectedTime ? ` at ${formatDisplayTime(state.selectedTime)}` : '';
+        showToast(`Attendance saved for ${formatDisplayDate(state.selectedDate)}${timeLabel}`);
+        await loadTeacherDashboard();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
   });
 
   // Teacher Tabs
@@ -1006,6 +1058,13 @@
     if (prevFilter && Array.from(filterGroup.options).some((o) => o.value === prevFilter)) {
       filterGroup.value = prevFilter;
     }
+
+    const subjFilterGroup = document.getElementById('adm-subject-group-filter');
+    const prevSubjFilter = subjFilterGroup.value;
+    subjFilterGroup.innerHTML = `<option value="all">All Classes</option>` + options;
+    if (prevSubjFilter && Array.from(subjFilterGroup.options).some((o) => o.value === prevSubjFilter)) {
+      subjFilterGroup.value = prevSubjFilter;
+    }
   }
 
   async function loadAdminPanel() {
@@ -1089,30 +1148,35 @@
   document.getElementById('adm-add-group-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = document.getElementById('adm-group-name').value.trim();
-    try {
-      const res = await apiRequest('/api/admin/class-groups', {
-        method: 'POST',
-        body: JSON.stringify({ name })
-      });
-      e.target.reset();
-      showToast(`Created class "${res.classGroup.name}"`);
-      await loadAdminPanel();
-    } catch (err) {
-      showToast(err.message, true);
-    }
+    const submitBtn = e.target.querySelector('[type="submit"]');
+    await withBtnLoading(submitBtn, 'Adding...', async () => {
+      try {
+        const res = await apiRequest('/api/admin/class-groups', {
+          method: 'POST',
+          body: JSON.stringify({ name })
+        });
+        e.target.reset();
+        showToast(`Created class "${res.classGroup.name}"`);
+        await loadAdminPanel();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
   });
 
   document.getElementById('adm-groups-list').addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-delete-group]');
     if (!btn) return;
     const id = btn.dataset.deleteGroup;
-    try {
-      await apiRequest(`/api/admin/class-groups/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      showToast('Deleted class');
-      await loadAdminPanel();
-    } catch (err) {
-      showToast(err.message, true);
-    }
+    await withBtnLoading(btn, 'Deleting...', async () => {
+      try {
+        await apiRequest(`/api/admin/class-groups/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        showToast('Deleted class');
+        await loadAdminPanel();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
   });
 
   function renderAssignSubjectsChecklist() {
@@ -1191,19 +1255,22 @@
     const department = document.getElementById('adm-teacher-dept').value.trim();
     const username = document.getElementById('adm-teacher-username').value.trim();
     const passcode = document.getElementById('adm-teacher-code').value.trim();
-    try {
-      const res = await apiRequest('/api/admin/teachers', {
-        method: 'POST',
-        body: JSON.stringify({ name, department, username, passcode, classIds: [] })
-      });
-      e.target.reset();
-      showToast(`Created teacher account for ${res.teacher.name}`);
-      await loadAdminPanel();
-      document.getElementById('adm-assign-teacher-select').value = res.teacher.id;
-      renderAssignSubjectsChecklist();
-    } catch (err) {
-      showToast(err.message, true);
-    }
+    const submitBtn = e.target.querySelector('[type="submit"]');
+    await withBtnLoading(submitBtn, 'Creating...', async () => {
+      try {
+        const res = await apiRequest('/api/admin/teachers', {
+          method: 'POST',
+          body: JSON.stringify({ name, department, username, passcode, classIds: [] })
+        });
+        e.target.reset();
+        showToast(`Created teacher account for ${res.teacher.name}`);
+        await loadAdminPanel();
+        document.getElementById('adm-assign-teacher-select').value = res.teacher.id;
+        renderAssignSubjectsChecklist();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
   });
 
   document.getElementById('adm-assign-subjects-form').addEventListener('submit', async (e) => {
@@ -1211,16 +1278,19 @@
     const teacherId = document.getElementById('adm-assign-teacher-select').value;
     if (!teacherId) return;
     const classIds = Array.from(document.querySelectorAll('input[name="assignTeacherSubject"]:checked')).map((el) => el.value);
-    try {
-      await apiRequest(`/api/admin/teachers/${encodeURIComponent(teacherId)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ classIds })
-      });
-      showToast(`Updated assigned subjects for ${teacherId}`);
-      await loadAdminPanel();
-    } catch (err) {
-      showToast(err.message, true);
-    }
+    const saveBtn = document.getElementById('adm-save-assign-btn');
+    await withBtnLoading(saveBtn, 'Saving...', async () => {
+      try {
+        await apiRequest(`/api/admin/teachers/${encodeURIComponent(teacherId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ classIds })
+        });
+        showToast(`Updated assigned subjects for ${teacherId}`);
+        await loadAdminPanel();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
   });
 
   document.getElementById('adm-teachers-list').addEventListener('click', async (e) => {
@@ -1237,13 +1307,15 @@
     const delBtn = e.target.closest('[data-delete-teacher]');
     if (delBtn) {
       const id = delBtn.dataset.deleteTeacher;
-      try {
-        await apiRequest(`/api/admin/teachers/${encodeURIComponent(id)}`, { method: 'DELETE' });
-        showToast(`Removed teacher ${id}`);
-        await loadAdminPanel();
-      } catch (err) {
-        showToast(err.message, true);
-      }
+      await withBtnLoading(delBtn, 'Removing...', async () => {
+        try {
+          await apiRequest(`/api/admin/teachers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          showToast(`Removed teacher ${id}`);
+          await loadAdminPanel();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
       return;
     }
 
@@ -1252,16 +1324,18 @@
       const id = resetBtn.dataset.resetTeacher;
       const newCode = window.prompt(`Enter new login passcode for ${id}:`);
       if (!newCode || !newCode.trim()) return;
-      try {
-        await apiRequest(`/api/admin/teachers/${encodeURIComponent(id)}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ passcode: newCode.trim() })
-        });
-        showToast(`Updated passcode for ${id}`);
-        await loadAdminPanel();
-      } catch (err) {
-        showToast(err.message, true);
-      }
+      await withBtnLoading(resetBtn, 'Updating...', async () => {
+        try {
+          await apiRequest(`/api/admin/teachers/${encodeURIComponent(id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ passcode: newCode.trim() })
+          });
+          showToast(`Updated passcode for ${id}`);
+          await loadAdminPanel();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
     }
   });
 
@@ -1325,18 +1399,21 @@
     const name = document.getElementById('adm-new-student-name').value.trim();
     const id = document.getElementById('adm-new-student-id').value.trim();
     const pin = document.getElementById('adm-new-student-pin').value.trim() || '1234';
-    try {
-      const res = await apiRequest('/api/students', {
-        method: 'POST',
-        body: JSON.stringify({ name, id, pin, classGroupIds })
-      });
-      e.target.reset();
-      document.getElementById('adm-new-student-pin').value = '1234';
-      showToast(`Added student ${res.student.name} (${res.student.id})`);
-      await loadAdminPanel();
-    } catch (err) {
-      showToast(err.message, true);
-    }
+    const submitBtn = e.target.querySelector('[type="submit"]');
+    await withBtnLoading(submitBtn, 'Adding...', async () => {
+      try {
+        const res = await apiRequest('/api/students', {
+          method: 'POST',
+          body: JSON.stringify({ name, id, pin, classGroupIds })
+        });
+        e.target.reset();
+        document.getElementById('adm-new-student-pin').value = '1234';
+        showToast(`Added student ${res.student.name} (${res.student.id})`);
+        await loadAdminPanel();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
   });
 
   // Bulk Import Students
@@ -1362,22 +1439,25 @@
       return;
     }
 
-    try {
-      const res = await apiRequest('/api/admin/students/bulk', {
-        method: 'POST',
-        body: JSON.stringify({ students, pinMode, pin, classGroupId })
-      });
-      document.getElementById('adm-bulk-textarea').value = '';
-      document.getElementById('adm-bulk-count').textContent = '(0 detected)';
-      const parts = [];
-      if (res.addedCount) parts.push(`Imported ${res.addedCount} new`);
-      if (res.updatedCount) parts.push(`updated ${res.updatedCount} existing`);
-      if (res.skippedCount) parts.push(`${res.skippedCount} skipped (missing name)`);
-      showToast(parts.join(', ') || 'No changes made');
-      await loadAdminPanel();
-    } catch (err) {
-      showToast(err.message, true);
-    }
+    const submitBtn = e.target.querySelector('[type="submit"]');
+    await withBtnLoading(submitBtn, 'Importing...', async () => {
+      try {
+        const res = await apiRequest('/api/admin/students/bulk', {
+          method: 'POST',
+          body: JSON.stringify({ students, pinMode, pin, classGroupId })
+        });
+        document.getElementById('adm-bulk-textarea').value = '';
+        document.getElementById('adm-bulk-count').textContent = '(0 detected)';
+        const parts = [];
+        if (res.addedCount) parts.push(`Imported ${res.addedCount} new`);
+        if (res.updatedCount) parts.push(`updated ${res.updatedCount} existing`);
+        if (res.skippedCount) parts.push(`${res.skippedCount} skipped (missing name)`);
+        showToast(parts.join(', ') || 'No changes made');
+        await loadAdminPanel();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
   });
 
   const stuClassesModal = document.getElementById('stu-classes-modal');
@@ -1398,17 +1478,20 @@
     e.preventDefault();
     if (!editingClassesStudentId) return;
     const classGroupIds = Array.from(document.querySelectorAll('input[name="editStuGroup"]:checked')).map((el) => el.value);
-    try {
-      await apiRequest(`/api/admin/students/${encodeURIComponent(editingClassesStudentId)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ classGroupIds })
-      });
-      showToast(`Updated classes for ${editingClassesStudentId}`);
-      closeStuClassesModal();
-      await loadAdminPanel();
-    } catch (err) {
-      showToast(err.message, true);
-    }
+    const submitBtn = e.target.querySelector('[type="submit"]');
+    await withBtnLoading(submitBtn, 'Saving...', async () => {
+      try {
+        await apiRequest(`/api/admin/students/${encodeURIComponent(editingClassesStudentId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ classGroupIds })
+        });
+        showToast(`Updated classes for ${editingClassesStudentId}`);
+        closeStuClassesModal();
+        await loadAdminPanel();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
   });
 
   document.getElementById('adm-students-tbody').addEventListener('click', async (e) => {
@@ -1469,21 +1552,63 @@
 
   function renderAdminClasses() {
     const { classes } = state.adminData;
+    const countEl = document.getElementById('adm-subjects-count');
+    if (countEl) countEl.textContent = String(classes.length);
+
     const listEl = document.getElementById('adm-classes-list');
     if (classes.length === 0) {
       listEl.innerHTML = `<p class="muted">No subjects created yet.</p>`;
       return;
     }
-    listEl.innerHTML = classes.map((c) => `
+
+    const q = state.adminSubjectSearch.trim().toLowerCase();
+    const groupFilter = state.adminSubjectGroupFilter;
+    const filtered = classes.filter((c) => {
+      const matchGroup = groupFilter === 'all' || (c.classGroupId || '') === groupFilter;
+      const matchQuery = !q ||
+        c.code.toLowerCase().includes(q) ||
+        c.name.toLowerCase().includes(q) ||
+        (c.classGroupName || '').toLowerCase().includes(q);
+      return matchGroup && matchQuery;
+    });
+
+    if (filtered.length === 0) {
+      listEl.innerHTML = `<p class="muted">No subjects match the selected filter.</p>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered.map((c) => `
       <div class="class-item">
         <div>
           <strong>${escapeHtml(c.code)} — ${escapeHtml(c.name)}</strong>
           <p class="muted">${escapeHtml(c.classGroupName)} · ${escapeHtml(c.schedule)} · ${c.enrolledCount} students · ${c.sessionCount} sessions</p>
         </div>
-        <button type="button" class="btn btn-danger-ghost" data-delete-class="${escapeHtml(c.id)}">Delete</button>
+        <div class="subj-actions">
+          <button type="button" class="btn btn-outline btn-sm" data-view-subj-students="${escapeHtml(c.id)}">View Students (${c.enrolledCount})</button>
+          <button type="button" class="btn btn-danger-ghost" data-delete-class="${escapeHtml(c.id)}">Delete</button>
+        </div>
       </div>
     `).join('');
   }
+
+  document.getElementById('adm-subject-group-filter').addEventListener('change', (e) => {
+    state.adminSubjectGroupFilter = e.target.value;
+    renderAdminClasses();
+  });
+
+  document.getElementById('adm-subject-search').addEventListener('input', (e) => {
+    state.adminSubjectSearch = e.target.value;
+    renderAdminClasses();
+  });
+
+  const subjStudentsModal = document.getElementById('subj-students-modal');
+  function closeSubjStudentsModal() {
+    subjStudentsModal.classList.add('hidden');
+  }
+  document.getElementById('close-subj-students-modal').addEventListener('click', closeSubjStudentsModal);
+  subjStudentsModal.addEventListener('click', (e) => {
+    if (e.target === subjStudentsModal) closeSubjStudentsModal();
+  });
 
   document.getElementById('adm-add-class-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1491,30 +1616,60 @@
     const code = document.getElementById('adm-class-code').value.trim();
     const name = document.getElementById('adm-class-name').value.trim();
     const schedule = document.getElementById('adm-class-schedule').value.trim() || 'Mon - Fri';
-    try {
-      const res = await apiRequest('/api/classes', {
-        method: 'POST',
-        body: JSON.stringify({ code, name, schedule, classGroupId })
-      });
-      e.target.reset();
-      showToast(`Created subject ${res.classItem.code}`);
-      await loadAdminPanel();
-    } catch (err) {
-      showToast(err.message, true);
-    }
+    const submitBtn = e.target.querySelector('[type="submit"]');
+    await withBtnLoading(submitBtn, 'Adding...', async () => {
+      try {
+        const res = await apiRequest('/api/classes', {
+          method: 'POST',
+          body: JSON.stringify({ code, name, schedule, classGroupId })
+        });
+        e.target.reset();
+        showToast(`Created subject ${res.classItem.code}`);
+        await loadAdminPanel();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
   });
 
   document.getElementById('adm-classes-list').addEventListener('click', async (e) => {
+    const viewBtn = e.target.closest('[data-view-subj-students]');
+    if (viewBtn) {
+      const id = viewBtn.dataset.viewSubjStudents;
+      const subj = state.adminData.classes.find((c) => c.id === id);
+      if (!subj) return;
+      const enrolled = state.adminData.students.filter((s) => Array.isArray(s.classIds) && s.classIds.includes(id));
+      document.getElementById('subj-students-title').textContent = `${subj.code} — ${subj.name}`;
+      document.getElementById('subj-students-sub').textContent = `${subj.classGroupName} · ${enrolled.length} enrolled students`;
+      const tbody = document.getElementById('subj-students-tbody');
+      if (enrolled.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; padding: 24px; color: var(--text-muted);">No students enrolled in this subject yet.</td></tr>`;
+      } else {
+        tbody.innerHTML = enrolled.map((s, idx) => `
+          <tr>
+            <td>${idx + 1}</td>
+            <td class="mono">${escapeHtml(s.id)}</td>
+            <td><strong>${escapeHtml(s.name)}</strong></td>
+            <td>${escapeHtml(s.classGroupName || 'Unassigned')}</td>
+          </tr>
+        `).join('');
+      }
+      subjStudentsModal.classList.remove('hidden');
+      return;
+    }
+
     const btn = e.target.closest('[data-delete-class]');
     if (!btn) return;
     const id = btn.dataset.deleteClass;
-    try {
-      await apiRequest(`/api/classes/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      showToast(`Deleted class ${id}`);
-      await loadAdminPanel();
-    } catch (err) {
-      showToast(err.message, true);
-    }
+    await withBtnLoading(btn, 'Deleting...', async () => {
+      try {
+        await apiRequest(`/api/classes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        showToast(`Deleted subject ${id}`);
+        await loadAdminPanel();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
   });
 
   // Teacher Change Password Modal
@@ -1552,21 +1707,24 @@
       return;
     }
 
-    try {
-      await apiRequest('/api/teacher/change-password', {
-        method: 'POST',
-        body: JSON.stringify({
-          teacherId: state.session && state.session.user ? state.session.user.id : '',
-          currentPasscode,
-          newPasscode
-        })
-      });
-      closeCpModal();
-      showToast('Password updated successfully');
-    } catch (err) {
-      cpError.textContent = err.message;
-      cpError.classList.remove('hidden');
-    }
+    const submitBtn = cpForm.querySelector('[type="submit"]');
+    await withBtnLoading(submitBtn, 'Updating...', async () => {
+      try {
+        await apiRequest('/api/teacher/change-password', {
+          method: 'POST',
+          body: JSON.stringify({
+            teacherId: state.session && state.session.user ? state.session.user.id : '',
+            currentPasscode,
+            newPasscode
+          })
+        });
+        closeCpModal();
+        showToast('Password updated successfully');
+      } catch (err) {
+        cpError.textContent = err.message;
+        cpError.classList.remove('hidden');
+      }
+    });
   });
 
   const EYE_OPEN_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
