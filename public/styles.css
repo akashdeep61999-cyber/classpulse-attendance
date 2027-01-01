@@ -531,6 +531,30 @@ body {
   flex-wrap: wrap;
 }
 
+.session-mode-bar {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 0.84rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.session-mode-bar.is-editing {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+}
+
+.session-mode-bar.is-editing #session-mode-label {
+  color: var(--primary);
+  font-weight: 600;
+}
+
 .unsaved-banner {
   margin-top: 12px;
   padding: 8px 12px;

@@ -162,14 +162,18 @@
             <div class="controls-bulk">
               <button id="mark-all-present-btn" class="btn btn-soft-green btn-sm" type="button">All Present</button>
               <button id="mark-all-absent-btn" class="btn btn-soft-red btn-sm" type="button">All Absent</button>
+              <button id="new-session-btn" class="btn btn-outline btn-sm hidden" type="button">+ New Attendance</button>
               <button id="save-attendance-btn" class="btn btn-primary" type="button">
                 Save Attendance
               </button>
             </div>
           </div>
+          <div id="session-mode-bar" class="session-mode-bar">
+            <span id="session-mode-label" class="muted">New attendance session — saving will record a new lecture</span>
+            <span id="session-status-hint" class="muted"></span>
+          </div>
           <div id="unsaved-banner" class="unsaved-banner hidden">
             <span>You have unsaved changes for this session.</span>
-            <span id="session-status-hint" class="muted"></span>
           </div>
         </div>
 

@@ -814,9 +814,18 @@ async function handleApi(req, res, parsedUrl) {
       sanitizedEntries[stuId] = { status };
     });
 
-    const recordId = body.recordId
-      ? String(body.recordId).trim()
-      : (time ? `${classId}_${date}_${time}` : `${classId}_${date}`);
+    let recordId = body.recordId ? String(body.recordId).trim() : '';
+    if (!recordId) {
+      const baseId = time ? `${classId}_${date}_${time}` : `${classId}_${date}`;
+      recordId = baseId;
+      if (state.records.some((r) => r.id === recordId)) {
+        let suffix = 2;
+        while (state.records.some((r) => r.id === `${baseId}_${suffix}`)) {
+          suffix += 1;
+        }
+        recordId = `${baseId}_${suffix}`;
+      }
+    }
 
     const newRecord = await db.upsertAttendanceRecord({
       id: recordId,

@@ -15,6 +15,7 @@
     selectedDate: todayISO(),
     selectedTime: currentTimeHHMM(),
     editingRecordId: null,
+    forceNewSession: false,
     searchQuery: '',
     adminStudentSearch: '',
     adminStudentGroupFilter: 'all',
@@ -505,9 +506,11 @@
 
   function loadSessionDraft() {
     const { records } = state.teacherData;
-    const record = state.editingRecordId
-      ? records.find((r) => r.id === state.editingRecordId)
-      : records.find((r) => r.classId === state.selectedClassId && r.date === state.selectedDate && (r.time || '') === state.selectedTime);
+    const record = state.forceNewSession
+      ? null
+      : (state.editingRecordId
+          ? records.find((r) => r.id === state.editingRecordId)
+          : records.find((r) => r.classId === state.selectedClassId && r.date === state.selectedDate && (r.time || '') === state.selectedTime));
     const enrolled = getEnrolledStudents(state.selectedClassId);
     const draft = {};
 
@@ -519,7 +522,10 @@
 
     state.draftEntries = draft;
     if (record) {
+      state.editingRecordId = record.id;
       state.selectedTime = record.time || '';
+    } else {
+      state.editingRecordId = null;
     }
     const timeEl = document.getElementById('take-time-input');
     if (timeEl) timeEl.value = state.selectedTime;
@@ -530,14 +536,28 @@
   function updateUnsavedBanner(alreadySaved, updatedAt) {
     const banner = document.getElementById('unsaved-banner');
     const hint = document.getElementById('session-status-hint');
+    const modeBar = document.getElementById('session-mode-bar');
+    const modeLabel = document.getElementById('session-mode-label');
+    const newSessionBtn = document.getElementById('new-session-btn');
+    const isEditing = Boolean(state.editingRecordId);
+
+    if (newSessionBtn) newSessionBtn.classList.toggle('hidden', !isEditing);
+    if (modeBar) modeBar.classList.toggle('is-editing', isEditing);
+    if (modeLabel) {
+      if (isEditing) {
+        const timeStr = state.selectedTime ? ` (${formatDisplayTime(state.selectedTime)})` : '';
+        modeLabel.textContent = `Saved session${timeStr} — edit below, or click "+ New Attendance" for another lecture`;
+      } else {
+        modeLabel.textContent = 'New attendance session — saving will record a new lecture';
+      }
+    }
+
     if (state.hasUnsavedChanges) {
       banner.classList.remove('hidden');
-      hint.textContent = alreadySaved ? 'Previously recorded — save to update' : 'New session — not saved yet';
+      hint.textContent = (alreadySaved || isEditing) ? 'Editing saved session — save to update' : 'New session — not saved yet';
     } else {
       banner.classList.add('hidden');
-      if (updatedAt) {
-        hint.textContent = `Last saved ${new Date(updatedAt).toLocaleString()}`;
-      }
+      hint.textContent = updatedAt ? `Last saved ${new Date(updatedAt).toLocaleString()}` : '';
     }
   }
 
@@ -613,6 +633,7 @@
   document.getElementById('take-class-select').addEventListener('change', (e) => {
     state.selectedClassId = e.target.value;
     state.editingRecordId = null;
+    state.forceNewSession = false;
     loadSessionDraft();
     renderRollCallTable();
   });
@@ -620,19 +641,26 @@
   document.getElementById('take-date-input').addEventListener('change', (e) => {
     state.selectedDate = e.target.value || todayISO();
     state.editingRecordId = null;
+    state.forceNewSession = false;
     loadSessionDraft();
     renderRollCallTable();
   });
 
   document.getElementById('take-time-input').addEventListener('change', (e) => {
     state.selectedTime = e.target.value || currentTimeHHMM();
-    if (!state.editingRecordId) {
-      loadSessionDraft();
-      renderRollCallTable();
-    } else {
-      state.hasUnsavedChanges = true;
-      updateUnsavedBanner(true);
-    }
+    state.editingRecordId = null;
+    state.forceNewSession = false;
+    loadSessionDraft();
+    renderRollCallTable();
+  });
+
+  document.getElementById('new-session-btn').addEventListener('click', () => {
+    state.editingRecordId = null;
+    state.forceNewSession = true;
+    state.selectedTime = currentTimeHHMM();
+    loadSessionDraft();
+    renderRollCallTable();
+    showToast('Ready to mark a new attendance session.');
   });
 
   document.getElementById('take-search-input').addEventListener('input', (e) => {
@@ -666,6 +694,7 @@
             entries: state.draftEntries
           })
         });
+        state.forceNewSession = false;
         state.editingRecordId = res.record ? res.record.id : state.editingRecordId;
         state.hasUnsavedChanges = false;
         const timeLabel = state.selectedTime ? ` at ${formatDisplayTime(state.selectedTime)}` : '';
@@ -851,6 +880,7 @@
     if (!item) return;
     state.selectedClassId = item.dataset.classId;
     state.selectedDate = item.dataset.date;
+    state.forceNewSession = false;
     state.editingRecordId = item.dataset.recordId || null;
     state.activeTeacherTab = 'take';
     document.getElementById('take-class-select').value = state.selectedClassId;
