@@ -402,6 +402,7 @@
           <button class="subnav-tab" data-admin-tab="teachers" type="button">Teachers</button>
           <button class="subnav-tab" data-admin-tab="students" type="button">Students &amp; PINs</button>
           <button class="subnav-tab" data-admin-tab="reports" type="button">Reports</button>
+          <button class="subnav-tab" data-admin-tab="logs" type="button">Audit Logs</button>
         </div>
         <div class="subnav-actions">
           <button id="adm-refresh-btn" class="btn btn-outline btn-sm" type="button">Refresh</button>
@@ -465,10 +466,13 @@
             <div class="card-header">
               <div>
                 <h2>Subject Attendance Breakdown</h2>
-                <p class="muted">Attendance rate and assigned faculty per subject.</p>
+                <p class="muted">Grouped by subject code across lab batches and classes.</p>
               </div>
+              <select id="adm-breakdown-group-filter" class="compact-select">
+                <option value="all">All Classes</option>
+              </select>
             </div>
-            <div id="adm-class-bars" class="classes-list"></div>
+            <div id="adm-class-bars" class="classes-list classes-list-scroll"></div>
           </div>
         </div>
 
@@ -840,6 +844,69 @@
                 <tbody id="adm-standing-tbody"></tbody>
               </table>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ADMIN TAB 7: AUDIT LOGS -->
+      <div id="admin-tab-logs" class="admin-panel hidden">
+        <div class="card controls-card">
+          <div class="report-filters-grid">
+            <div class="field">
+              <label for="adm-log-class-filter">Subject</label>
+              <select id="adm-log-class-filter">
+                <option value="all">All Subjects</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="adm-log-action-filter">Action</label>
+              <select id="adm-log-action-filter">
+                <option value="all">All Actions</option>
+                <option value="updated">Modified</option>
+                <option value="created">Created</option>
+                <option value="approved_request">Request Approved</option>
+                <option value="deleted">Deleted</option>
+                <option value="restored">Restored</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="adm-log-from-date">From Date</label>
+              <input id="adm-log-from-date" type="date" />
+            </div>
+            <div class="field">
+              <label for="adm-log-to-date">Till Date</label>
+              <input id="adm-log-to-date" type="date" />
+            </div>
+            <div class="field">
+              <label for="adm-log-search">Search</label>
+              <input id="adm-log-search" type="search" placeholder="Teacher, student, roll no..." />
+            </div>
+            <div class="controls-bulk">
+              <button id="adm-log-reset-btn" class="btn btn-ghost btn-sm" type="button">Reset</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card table-card">
+          <div class="card-header">
+            <div>
+              <h2>Attendance Modification Logs</h2>
+              <p id="adm-log-subtitle" class="muted">Complete history of attendance marks, edits, deletions, and approvals.</p>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Changed At</th>
+                  <th>Changed By</th>
+                  <th>Action</th>
+                  <th>Subject &amp; Lecture</th>
+                  <th>Details / Changes</th>
+                </tr>
+              </thead>
+              <tbody id="adm-audit-logs-tbody"></tbody>
+            </table>
           </div>
         </div>
       </div>

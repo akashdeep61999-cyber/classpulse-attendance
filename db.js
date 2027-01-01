@@ -18,7 +18,8 @@ function createSeedData() {
     records: [],
     notices: [],
     correctionRequests: [],
-    deletedRecords: []
+    deletedRecords: [],
+    auditLogs: []
   };
 }
 
@@ -107,6 +108,10 @@ function readJsonDB() {
   }
   if (!Array.isArray(db.deletedRecords)) {
     db.deletedRecords = [];
+    changed = true;
+  }
+  if (!Array.isArray(db.auditLogs)) {
+    db.auditLogs = [];
     changed = true;
   }
   if (changed) writeJsonDB(db);
@@ -215,6 +220,21 @@ async function initPostgresDB() {
         deleted_by_name TEXT DEFAULT '',
         deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+
+      CREATE TABLE IF NOT EXISTS attendance_audit_logs (
+        id TEXT PRIMARY KEY,
+        action TEXT NOT NULL,
+        record_id TEXT DEFAULT '',
+        class_id TEXT NOT NULL,
+        date TEXT NOT NULL,
+        time TEXT DEFAULT '',
+        actor_id TEXT DEFAULT '',
+        actor_name TEXT NOT NULL,
+        actor_role TEXT DEFAULT 'teacher',
+        details TEXT NOT NULL DEFAULT '',
+        changes JSONB NOT NULL DEFAULT '[]'::jsonb,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
     `);
 
     const { rows: adminRows } = await client.query("SELECT COUNT(*)::int AS cnt FROM app_settings WHERE key = 'admin'");
@@ -245,7 +265,7 @@ async function getFullState() {
   }
 
   const p = getPool();
-  const [adminRes, groupsRes, teachersRes, classesRes, studentsRes, recordsRes, noticesRes, requestsRes, deletedRes] = await Promise.all([
+  const [adminRes, groupsRes, teachersRes, classesRes, studentsRes, recordsRes, noticesRes, requestsRes, deletedRes, auditRes] = await Promise.all([
     p.query("SELECT value FROM app_settings WHERE key = 'admin'"),
     p.query('SELECT id, name FROM class_groups ORDER BY name ASC'),
     p.query('SELECT id, username, name, department, passcode, class_ids FROM teachers ORDER BY id ASC'),
@@ -254,7 +274,8 @@ async function getFullState() {
     p.query('SELECT id, class_id, date, time, updated_at, entries FROM attendance_records ORDER BY date DESC'),
     p.query('SELECT id, title, message, class_group_id, class_id, author_id, author_name, author_role, created_at FROM notices ORDER BY created_at DESC'),
     p.query('SELECT id, record_id, student_id, class_id, date, time, reason, status, teacher_note, created_at, resolved_at FROM correction_requests ORDER BY created_at DESC'),
-    p.query('SELECT id, original_record_id, class_id, date, time, entries, deleted_by_id, deleted_by_name, deleted_at FROM deleted_records ORDER BY deleted_at DESC')
+    p.query('SELECT id, original_record_id, class_id, date, time, entries, deleted_by_id, deleted_by_name, deleted_at FROM deleted_records ORDER BY deleted_at DESC'),
+    p.query('SELECT id, action, record_id, class_id, date, time, actor_id, actor_name, actor_role, details, changes, created_at FROM attendance_audit_logs ORDER BY created_at DESC LIMIT 500')
   ]);
 
   const admin = adminRes.rows[0]
@@ -334,6 +355,20 @@ async function getFullState() {
       deletedById: d.deleted_by_id || '',
       deletedByName: d.deleted_by_name || '',
       deletedAt: d.deleted_at instanceof Date ? d.deleted_at.toISOString() : String(d.deleted_at)
+    })),
+    auditLogs: auditRes.rows.map((a) => ({
+      id: a.id,
+      action: a.action,
+      recordId: a.record_id || '',
+      classId: a.class_id,
+      date: a.date,
+      time: a.time || '',
+      actorId: a.actor_id || '',
+      actorName: a.actor_name,
+      actorRole: a.actor_role || 'teacher',
+      details: a.details || '',
+      changes: Array.isArray(a.changes) ? a.changes : [],
+      createdAt: a.created_at instanceof Date ? a.created_at.toISOString() : String(a.created_at)
     }))
   };
 }
@@ -931,6 +966,36 @@ async function removeDeletedLog(deletedId) {
   return res.rowCount > 0;
 }
 
+async function createAuditLog(entry) {
+  if (!isPostgresEnabled()) {
+    const db = readJsonDB();
+    db.auditLogs.unshift(entry);
+    if (db.auditLogs.length > 500) db.auditLogs = db.auditLogs.slice(0, 500);
+    writeJsonDB(db);
+    return entry;
+  }
+
+  await getPool().query(
+    `INSERT INTO attendance_audit_logs (id, action, record_id, class_id, date, time, actor_id, actor_name, actor_role, details, changes, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)`,
+    [
+      entry.id,
+      entry.action,
+      entry.recordId || '',
+      entry.classId,
+      entry.date,
+      entry.time || '',
+      entry.actorId || '',
+      entry.actorName || 'User',
+      entry.actorRole || 'teacher',
+      entry.details || '',
+      JSON.stringify(entry.changes || []),
+      entry.createdAt
+    ]
+  );
+  return entry;
+}
+
 module.exports = {
   initDB,
   getStorageMode,
@@ -956,5 +1021,6 @@ module.exports = {
   updateCorrectionRequest,
   archiveDeletedRecord,
   restoreDeletedRecord,
-  removeDeletedLog
+  removeDeletedLog,
+  createAuditLog
 };

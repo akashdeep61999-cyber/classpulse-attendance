@@ -702,7 +702,10 @@
             classId: state.selectedClassId,
             date: state.selectedDate,
             time: state.selectedTime,
-            entries: state.draftEntries
+            entries: state.draftEntries,
+            actorId: state.session && state.session.user ? (state.session.user.id || '') : '',
+            actorName: state.session && state.session.user ? (state.session.user.name || 'Teacher') : 'Teacher',
+            actorRole: state.session ? state.session.role : 'teacher'
           })
         });
         state.forceNewSession = false;
@@ -813,7 +816,12 @@
       try {
         await apiRequest(`/api/teacher/correction-requests/${encodeURIComponent(reqId)}`, {
           method: 'PATCH',
-          body: JSON.stringify({ status, teacherNote })
+          body: JSON.stringify({
+            status,
+            teacherNote,
+            actorId: state.session && state.session.user ? (state.session.user.id || '') : '',
+            actorName: state.session && state.session.user ? (state.session.user.name || 'Teacher') : 'Teacher'
+          })
         });
         showToast(status === 'approved' ? 'Request approved & attendance updated to Present' : 'Request rejected');
         await loadTeacherDashboard();
@@ -1250,7 +1258,7 @@
     tabBtn.addEventListener('click', async () => {
       state.activeAdminTab = tabBtn.dataset.adminTab;
       renderAdminTabs();
-      if (state.activeAdminTab === 'overview' || state.activeAdminTab === 'reports') {
+      if (state.activeAdminTab === 'overview' || state.activeAdminTab === 'reports' || state.activeAdminTab === 'logs') {
         try {
           await loadAdminPanel();
         } catch (err) {
@@ -1276,7 +1284,7 @@
     document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.adminTab === state.activeAdminTab);
     });
-    ['overview', 'classgroups', 'classes', 'teachers', 'students', 'reports'].forEach((t) => {
+    ['overview', 'classgroups', 'classes', 'teachers', 'students', 'reports', 'logs'].forEach((t) => {
       document.getElementById(`admin-tab-${t}`).classList.toggle('hidden', state.activeAdminTab !== t);
     });
   }
@@ -1345,6 +1353,30 @@
         admReportClass.value = prevAdmRep;
       }
     }
+
+    const breakdownGroup = document.getElementById('adm-breakdown-group-filter');
+    if (breakdownGroup) {
+      const prevBg = breakdownGroup.value;
+      breakdownGroup.innerHTML = `<option value="all">All Classes</option>` + options;
+      if (prevBg && Array.from(breakdownGroup.options).some((o) => o.value === prevBg)) {
+        breakdownGroup.value = prevBg;
+      }
+    }
+
+    const logClassSelect = document.getElementById('adm-log-class-filter');
+    if (logClassSelect) {
+      const allClasses = state.adminData.classes || [];
+      const prevLogCls = logClassSelect.value;
+      logClassSelect.innerHTML = `<option value="all">All Subjects</option>` + allClasses
+        .map((c) => {
+          const label = c.classGroupName ? `${c.code} — ${c.name} (${c.classGroupName})` : `${c.code} — ${c.name}`;
+          return `<option value="${escapeHtml(c.id)}">${escapeHtml(label)}</option>`;
+        })
+        .join('');
+      if (prevLogCls && Array.from(logClassSelect.options).some((o) => o.value === prevLogCls)) {
+        logClassSelect.value = prevLogCls;
+      }
+    }
   }
 
   function renderAdminReports() {
@@ -1356,6 +1388,75 @@
       subtitleEl: document.getElementById('adm-report-summary-subtitle'),
       standingBodyEl: document.getElementById('adm-standing-tbody')
     });
+  }
+
+  function renderAdminAuditLogs() {
+    if (!state.adminData) return;
+    const logs = state.adminData.auditLogs || [];
+    const classFilter = document.getElementById('adm-log-class-filter').value || 'all';
+    const actionFilter = document.getElementById('adm-log-action-filter').value || 'all';
+    const fromDate = document.getElementById('adm-log-from-date').value || '';
+    const toDate = document.getElementById('adm-log-to-date').value || '';
+    const q = document.getElementById('adm-log-search').value.trim().toLowerCase();
+
+    const filtered = logs.filter((log) => {
+      if (classFilter !== 'all' && log.classId !== classFilter) return false;
+      if (actionFilter !== 'all' && log.action !== actionFilter) return false;
+      const logDay = String(log.createdAt || '').slice(0, 10);
+      if (fromDate && logDay < fromDate && log.date < fromDate) return false;
+      if (toDate && logDay > toDate && log.date > toDate) return false;
+      if (q) {
+        const changesText = (log.changes || []).map((c) => `${c.studentId} ${c.studentName}`).join(' ');
+        const hay = `${log.actorName} ${log.classCode} ${log.className} ${log.details} ${changesText}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const sub = document.getElementById('adm-log-subtitle');
+    if (sub) sub.textContent = `Showing ${filtered.length} modification log entry(s).`;
+
+    const tbody = document.getElementById('adm-audit-logs-tbody');
+    if (!tbody) return;
+    if (filtered.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 26px; color: var(--text-muted);">No audit log entries match the selected filters.</td></tr>`;
+      return;
+    }
+
+    const actionLabels = {
+      created: { text: 'Created', cls: 'present' },
+      updated: { text: 'Modified', cls: 'late' },
+      approved_request: { text: 'Request Approved', cls: 'present' },
+      deleted: { text: 'Deleted', cls: 'absent' },
+      restored: { text: 'Restored', cls: 'neutral' }
+    };
+
+    tbody.innerHTML = filtered.map((log) => {
+      const badge = actionLabels[log.action] || { text: log.action, cls: 'neutral' };
+      const timeTag = log.time ? ` · ${formatDisplayTime(log.time)}` : '';
+      const changedAt = log.createdAt ? new Date(log.createdAt).toLocaleString() : '—';
+      const diffsHtml = Array.isArray(log.changes) && log.changes.length > 0
+        ? `<div class="audit-diff-list">${log.changes.slice(0, 12).map((ch) => `<span class="audit-diff-chip"><strong>${escapeHtml(ch.studentId)}</strong> ${escapeHtml(ch.studentName)}: ${escapeHtml(ch.from)} → ${escapeHtml(ch.to)}</span>`).join('')}${log.changes.length > 12 ? `<span class="muted">+${log.changes.length - 12} more</span>` : ''}</div>`
+        : '';
+      return `
+        <tr>
+          <td style="white-space:nowrap;">${escapeHtml(changedAt)}</td>
+          <td>
+            <strong>${escapeHtml(log.actorName || 'User')}</strong>
+            <div class="muted" style="font-size:0.75rem;">${escapeHtml((log.actorRole || 'teacher').toUpperCase())}</div>
+          </td>
+          <td><span class="status-pill ${badge.cls}">${escapeHtml(badge.text)}</span></td>
+          <td>
+            <strong>${escapeHtml(log.classCode)} — ${escapeHtml(log.className)}</strong>
+            <div class="muted" style="font-size:0.78rem;">${escapeHtml(log.classGroupName || '')} · Lecture: ${escapeHtml(formatDisplayDate(log.date))}${escapeHtml(timeTag)}</div>
+          </td>
+          <td>
+            <div>${escapeHtml(log.details)}</div>
+            ${diffsHtml}
+          </td>
+        </tr>
+      `;
+    }).join('');
   }
 
   async function loadAdminPanel() {
@@ -1371,7 +1472,22 @@
     renderAdminTeachers();
     renderAdminStudents();
     renderAdminReports();
+    renderAdminAuditLogs();
   }
+
+  document.getElementById('adm-log-class-filter').addEventListener('change', renderAdminAuditLogs);
+  document.getElementById('adm-log-action-filter').addEventListener('change', renderAdminAuditLogs);
+  document.getElementById('adm-log-from-date').addEventListener('change', renderAdminAuditLogs);
+  document.getElementById('adm-log-to-date').addEventListener('change', renderAdminAuditLogs);
+  document.getElementById('adm-log-search').addEventListener('input', renderAdminAuditLogs);
+  document.getElementById('adm-log-reset-btn').addEventListener('click', () => {
+    document.getElementById('adm-log-class-filter').value = 'all';
+    document.getElementById('adm-log-action-filter').value = 'all';
+    document.getElementById('adm-log-from-date').value = '';
+    document.getElementById('adm-log-to-date').value = '';
+    document.getElementById('adm-log-search').value = '';
+    renderAdminAuditLogs();
+  });
 
   document.getElementById('adm-report-class-filter').addEventListener('change', renderAdminReports);
   document.getElementById('adm-report-from-date').addEventListener('change', renderAdminReports);
@@ -1440,26 +1556,78 @@
     }
 
     const barsContainer = document.getElementById('adm-class-bars');
-    if (classes.length === 0) {
-      barsContainer.innerHTML = `<p class="muted">No subjects created yet. Add subjects in the Subjects tab.</p>`;
+    const breakdownGroupFilter = document.getElementById('adm-breakdown-group-filter')
+      ? document.getElementById('adm-breakdown-group-filter').value
+      : 'all';
+    const visibleClasses = classes.filter((c) => breakdownGroupFilter === 'all' || (c.classGroupId || '') === breakdownGroupFilter);
+
+    if (visibleClasses.length === 0) {
+      barsContainer.innerHTML = `<p class="muted">${classes.length === 0 ? 'No subjects created yet. Add subjects in the Subjects tab.' : 'No subjects match the selected class filter.'}</p>`;
     } else {
-      barsContainer.innerHTML = classes.map((c) => {
-        const fillClass = c.sessionCount === 0 ? '' : (c.attendanceRate >= 75 ? '' : (c.attendanceRate >= 60 ? 'warn' : 'danger'));
-        const pillClass = c.sessionCount === 0 ? 'neutral' : (c.attendanceRate >= 75 ? 'present' : (c.attendanceRate >= 60 ? 'late' : 'absent'));
-        const deletedTag = c.deletedCount > 0 ? ` · <span style="color:var(--red-text); font-weight:600;">${c.deletedCount} deleted by teacher</span>` : '';
-        return `
-          <div class="admin-class-bar-item">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-              <div>
-                <strong>${escapeHtml(c.code)} — ${escapeHtml(c.name)}</strong>
-                <p class="muted">${escapeHtml(c.classGroupName)} · ${c.sessionCount} sessions${deletedTag} · Faculty: ${escapeHtml(c.assignedTeachers.join(', ') || 'Unassigned')}</p>
+      const byCode = new Map();
+      visibleClasses.forEach((c) => {
+        const key = (c.code || c.id).toUpperCase();
+        if (!byCode.has(key)) byCode.set(key, []);
+        byCode.get(key).push(c);
+      });
+
+      barsContainer.innerHTML = Array.from(byCode.entries()).map(([code, groupItems]) => {
+        if (groupItems.length === 1) {
+          const c = groupItems[0];
+          const fillClass = c.sessionCount === 0 ? '' : (c.attendanceRate >= 75 ? '' : (c.attendanceRate >= 60 ? 'warn' : 'danger'));
+          const pillClass = c.sessionCount === 0 ? 'neutral' : (c.attendanceRate >= 75 ? 'present' : (c.attendanceRate >= 60 ? 'late' : 'absent'));
+          const deletedTag = c.deletedCount > 0 ? ` · <span style="color:var(--red-text); font-weight:600;">${c.deletedCount} deleted by teacher</span>` : '';
+          return `
+            <div class="admin-class-bar-item">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <div>
+                  <strong>${escapeHtml(c.code)} — ${escapeHtml(c.name)}</strong>
+                  <p class="muted">${escapeHtml(c.classGroupName)} · ${c.sessionCount} sessions${deletedTag} · Faculty: ${escapeHtml(c.assignedTeachers.join(', ') || 'Unassigned')}</p>
+                </div>
+                <span class="status-pill ${pillClass}">${c.attendanceRate}%</span>
               </div>
-              <span class="status-pill ${pillClass}">${c.attendanceRate}%</span>
+              <div class="progress-track">
+                <div class="progress-fill ${fillClass}" style="width: ${c.attendanceRate}%"></div>
+              </div>
             </div>
-            <div class="progress-track">
-              <div class="progress-fill ${fillClass}" style="width: ${c.attendanceRate}%"></div>
+          `;
+        }
+
+        const totalSess = groupItems.reduce((sum, x) => sum + x.sessionCount, 0);
+        const totalDel = groupItems.reduce((sum, x) => sum + (x.deletedCount || 0), 0);
+        const activeItems = groupItems.filter((x) => x.sessionCount > 0);
+        const avgRate = activeItems.length > 0
+          ? Math.round(activeItems.reduce((sum, x) => sum + x.attendanceRate, 0) / activeItems.length)
+          : 0;
+        const sumPill = totalSess === 0 ? 'neutral' : (avgRate >= 75 ? 'present' : (avgRate >= 60 ? 'late' : 'absent'));
+        const delNote = totalDel > 0 ? ` · <span style="color:var(--red-text); font-weight:600;">${totalDel} deleted</span>` : '';
+
+        return `
+          <details class="breakdown-group">
+            <summary class="breakdown-group-summary">
+              <div>
+                <strong>${escapeHtml(code)}</strong>
+                <span class="code-chip">${groupItems.length} batches</span>
+                <p class="muted">${totalSess} total sessions${delNote} · Click to expand batches</p>
+              </div>
+              <span class="status-pill ${sumPill}">${avgRate}%</span>
+            </summary>
+            <div class="breakdown-group-items">
+              ${groupItems.map((c) => {
+                const subPill = c.sessionCount === 0 ? 'neutral' : (c.attendanceRate >= 75 ? 'present' : (c.attendanceRate >= 60 ? 'late' : 'absent'));
+                const deletedTag = c.deletedCount > 0 ? ` · <span style="color:var(--red-text); font-weight:600;">${c.deletedCount} deleted</span>` : '';
+                return `
+                  <div class="breakdown-subrow">
+                    <div>
+                      <strong>${escapeHtml(c.classGroupName || c.name)}</strong>
+                      <p class="muted" style="font-size:0.78rem;">${c.sessionCount} sessions${deletedTag} · Faculty: ${escapeHtml(c.assignedTeachers.join(', ') || 'Unassigned')}</p>
+                    </div>
+                    <span class="status-pill ${subPill}">${c.attendanceRate}%</span>
+                  </div>
+                `;
+              }).join('')}
             </div>
-          </div>
+          </details>
         `;
       }).join('');
     }
@@ -1545,13 +1713,19 @@
     });
   });
 
+  document.getElementById('adm-breakdown-group-filter').addEventListener('change', renderAdminOverview);
+
   document.getElementById('adm-deleted-sessions-list').addEventListener('click', async (e) => {
     const restoreBtn = e.target.closest('[data-restore-deleted]');
     if (restoreBtn) {
       const id = restoreBtn.dataset.restoreDeleted;
       await withBtnLoading(restoreBtn, 'Restoring...', async () => {
         try {
-          await apiRequest(`/api/admin/deleted-records/${encodeURIComponent(id)}/restore`, { method: 'POST' });
+          const actorName = state.session && state.session.user ? (state.session.user.name || 'Administrator') : 'Administrator';
+          await apiRequest(`/api/admin/deleted-records/${encodeURIComponent(id)}/restore`, {
+            method: 'POST',
+            body: JSON.stringify({ actorName })
+          });
           showToast('Attendance session restored');
           await loadAdminPanel();
         } catch (err) {

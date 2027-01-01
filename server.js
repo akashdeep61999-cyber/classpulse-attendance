@@ -665,6 +665,16 @@ async function handleApi(req, res, parsedUrl) {
       atRiskStudents,
       records: state.records,
       deletedRecords,
+      auditLogs: (state.auditLogs || []).map((a) => {
+        const subj = state.classes.find((c) => c.id === a.classId);
+        const grp = subj && subj.classGroupId ? state.classGroups.find((g) => g.id === subj.classGroupId) : null;
+        return {
+          ...a,
+          classCode: subj ? subj.code : a.classId,
+          className: subj ? subj.name : a.classId,
+          classGroupName: grp ? grp.name : 'All Classes'
+        };
+      }),
       notices: (state.notices || []).map((n) => {
         const subj = n.classId ? state.classes.find((c) => c.id === n.classId) : null;
         const grp = n.classGroupId ? state.classGroups.find((g) => g.id === n.classGroupId) : null;
@@ -914,6 +924,10 @@ async function handleApi(req, res, parsedUrl) {
       sanitizedEntries[stuId] = { status };
     });
 
+    const actorId = String(body.actorId || '').trim();
+    const actorName = String(body.actorName || 'Teacher').trim().slice(0, 80);
+    const actorRole = body.actorRole === 'admin' ? 'admin' : 'teacher';
+
     let recordId = body.recordId ? String(body.recordId).trim() : '';
     if (!recordId) {
       const baseId = time ? `${classId}_${date}_${time}` : `${classId}_${date}`;
@@ -927,14 +941,72 @@ async function handleApi(req, res, parsedUrl) {
       }
     }
 
+    const prevRecord = state.records.find((r) => r.id === recordId);
+    const nowIso = new Date().toISOString();
+
     const newRecord = await db.upsertAttendanceRecord({
       id: recordId,
       classId,
       date,
       time,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
       entries: sanitizedEntries
     });
+
+    if (!prevRecord) {
+      const vals = Object.values(sanitizedEntries);
+      const presentCnt = vals.filter((v) => v.status === 'present').length;
+      await db.createAuditLog({
+        id: `LOG_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        action: 'created',
+        recordId,
+        classId,
+        date,
+        time,
+        actorId,
+        actorName,
+        actorRole,
+        details: `Marked initial attendance (${presentCnt}/${vals.length} present)`,
+        changes: [],
+        createdAt: nowIso
+      });
+    } else {
+      const prevEntries = prevRecord.entries || {};
+      const allStuIds = new Set([...Object.keys(prevEntries), ...Object.keys(sanitizedEntries)]);
+      const changes = [];
+      allStuIds.forEach((stuId) => {
+        const oldStatus = prevEntries[stuId] ? (prevEntries[stuId].status === 'absent' ? 'absent' : 'present') : 'none';
+        const newStatus = sanitizedEntries[stuId] ? sanitizedEntries[stuId].status : 'none';
+        if (oldStatus !== newStatus) {
+          const stu = state.students.find((s) => s.id === stuId);
+          changes.push({
+            studentId: stuId,
+            studentName: stu ? stu.name : stuId,
+            from: oldStatus,
+            to: newStatus
+          });
+        }
+      });
+      const timeChanged = (prevRecord.time || '') !== time;
+      const parts = [];
+      if (changes.length > 0) parts.push(`${changes.length} student status change(s)`);
+      if (timeChanged) parts.push(`Time changed (${prevRecord.time || 'none'} → ${time || 'none'})`);
+      await db.createAuditLog({
+        id: `LOG_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        action: 'updated',
+        recordId,
+        classId,
+        date,
+        time,
+        actorId,
+        actorName,
+        actorRole,
+        details: parts.length ? parts.join(' · ') : 'Re-saved session (no student changes)',
+        changes,
+        createdAt: nowIso
+      });
+    }
+
     return sendJSON(res, 200, { ok: true, record: newRecord });
   }
 
@@ -955,6 +1027,7 @@ async function handleApi(req, res, parsedUrl) {
       return sendJSON(res, 404, { error: 'Attendance record not found.' });
     }
 
+    const delNow = new Date().toISOString();
     await db.archiveDeletedRecord({
       id: `DEL_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       originalRecordId: existing.id,
@@ -964,7 +1037,23 @@ async function handleApi(req, res, parsedUrl) {
       entries: existing.entries || {},
       deletedById,
       deletedByName,
-      deletedAt: new Date().toISOString()
+      deletedAt: delNow
+    });
+    const delVals = Object.values(existing.entries || {});
+    const delPresent = delVals.filter((v) => v.status !== 'absent').length;
+    await db.createAuditLog({
+      id: `LOG_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      action: 'deleted',
+      recordId: existing.id,
+      classId: existing.classId,
+      date: existing.date,
+      time: existing.time || '',
+      actorId: deletedById,
+      actorName: deletedByName,
+      actorRole: deletedById === 'ADMIN' ? 'admin' : 'teacher',
+      details: `Deleted session (${delPresent}/${delVals.length} attended)`,
+      changes: [],
+      createdAt: delNow
     });
     return sendJSON(res, 200, { ok: true });
   }
@@ -972,10 +1061,26 @@ async function handleApi(req, res, parsedUrl) {
   const deletedRestoreMatch = /^\/api\/admin\/deleted-records\/([^/]+)\/restore$/.exec(pathname);
   if (req.method === 'POST' && deletedRestoreMatch) {
     const deletedId = decodeURIComponent(deletedRestoreMatch[1]).trim();
+    const body = await parseBody(req);
+    const actorName = String(body.actorName || 'Administrator').trim().slice(0, 80);
     const restored = await db.restoreDeletedRecord(deletedId);
     if (!restored) {
       return sendJSON(res, 404, { error: 'Deleted session record not found.' });
     }
+    await db.createAuditLog({
+      id: `LOG_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      action: 'restored',
+      recordId: restored.id,
+      classId: restored.classId,
+      date: restored.date,
+      time: restored.time || '',
+      actorId: 'ADMIN',
+      actorName,
+      actorRole: 'admin',
+      details: 'Restored previously deleted attendance session',
+      changes: [],
+      createdAt: new Date().toISOString()
+    });
     return sendJSON(res, 200, { ok: true, record: restored });
   }
 
@@ -1186,9 +1291,34 @@ async function handleApi(req, res, parsedUrl) {
     if (status === 'approved') {
       const record = state.records.find((r) => r.id === reqItem.recordId);
       if (record) {
+        const oldEntry = record.entries && record.entries[reqItem.studentId];
+        const prevStatus = oldEntry ? (oldEntry.status === 'absent' ? 'absent' : 'present') : 'absent';
         record.entries = { ...(record.entries || {}), [reqItem.studentId]: { status: 'present' } };
         record.updatedAt = new Date().toISOString();
         await db.upsertAttendanceRecord(record);
+
+        const stu = state.students.find((s) => s.id === reqItem.studentId);
+        const actorId = String(body.actorId || '').trim();
+        const actorName = String(body.actorName || 'Teacher').trim().slice(0, 80);
+        await db.createAuditLog({
+          id: `LOG_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          action: 'approved_request',
+          recordId: record.id,
+          classId: record.classId,
+          date: record.date,
+          time: record.time || '',
+          actorId,
+          actorName,
+          actorRole: 'teacher',
+          details: `Approved student review request`,
+          changes: [{
+            studentId: reqItem.studentId,
+            studentName: stu ? stu.name : reqItem.studentId,
+            from: prevStatus,
+            to: 'present'
+          }],
+          createdAt: new Date().toISOString()
+        });
       }
     }
     return sendJSON(res, 200, { ok: true, request: reqItem });
