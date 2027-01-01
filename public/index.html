@@ -476,14 +476,27 @@
           </div>
         </div>
 
-        <div class="card" style="margin-top:16px;">
-          <div class="card-header">
-            <div>
-              <h2>Deleted Attendance by Teachers (<span id="adm-deleted-count">0</span>)</h2>
-              <p class="muted">Attendance sessions deleted by teachers. Restore any session if removed by mistake.</p>
+        <div class="two-col-grid" style="margin-top:16px;">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Latest Attendance Modifications</h2>
+                <p class="muted">Most recent marks, edits, approvals, and deletions automatically.</p>
+              </div>
+              <button id="adm-open-logs-btn" class="btn btn-outline btn-sm" type="button">View All Logs</button>
             </div>
+            <div id="adm-latest-logs-list" class="notices-list"></div>
           </div>
-          <div id="adm-deleted-sessions-list" class="notices-list"></div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Deleted Attendance by Teachers (<span id="adm-deleted-count">0</span>)</h2>
+                <p class="muted">Restore any session if removed by mistake.</p>
+              </div>
+            </div>
+            <div id="adm-deleted-sessions-list" class="notices-list"></div>
+          </div>
         </div>
 
         <div class="two-col-grid" style="margin-top:16px;">

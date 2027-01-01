@@ -1662,6 +1662,44 @@
       }
     }
 
+    const latestLogsList = document.getElementById('adm-latest-logs-list');
+    const latestLogs = (state.adminData.auditLogs || []).slice(0, 10);
+    if (latestLogsList) {
+      if (latestLogs.length === 0) {
+        latestLogsList.innerHTML = `<p class="muted">No attendance activity recorded yet.</p>`;
+      } else {
+        const actionLabels = {
+          created: { text: 'Created', cls: 'present' },
+          updated: { text: 'Modified', cls: 'late' },
+          approved_request: { text: 'Request Approved', cls: 'present' },
+          deleted: { text: 'Deleted', cls: 'absent' },
+          restored: { text: 'Restored', cls: 'neutral' }
+        };
+        latestLogsList.innerHTML = latestLogs.map((log) => {
+          const badge = actionLabels[log.action] || { text: log.action, cls: 'neutral' };
+          const timeTag = log.time ? ` · ${formatDisplayTime(log.time)}` : '';
+          const changedAt = log.createdAt ? new Date(log.createdAt).toLocaleString() : '—';
+          const diffsHtml = Array.isArray(log.changes) && log.changes.length > 0
+            ? `<div class="audit-diff-list">${log.changes.slice(0, 6).map((ch) => `<span class="audit-diff-chip"><strong>${escapeHtml(ch.studentId)}</strong> ${escapeHtml(ch.studentName)}: ${escapeHtml(ch.from)} → ${escapeHtml(ch.to)}</span>`).join('')}${log.changes.length > 6 ? `<span class="muted">+${log.changes.length - 6} more</span>` : ''}</div>`
+            : '';
+          return `
+            <div class="notice-item">
+              <div class="notice-head">
+                <div>
+                  <strong>${escapeHtml(log.classCode)} — ${escapeHtml(log.className)}</strong>
+                  <p class="muted">Lecture: ${escapeHtml(formatDisplayDate(log.date))}${escapeHtml(timeTag)}</p>
+                </div>
+                <span class="status-pill ${badge.cls}">${escapeHtml(badge.text)}</span>
+              </div>
+              <p>${escapeHtml(log.details)}</p>
+              ${diffsHtml}
+              <p class="muted" style="font-size:0.76rem; margin-top:6px;">By <strong>${escapeHtml(log.actorName || 'User')}</strong> (${escapeHtml(log.actorRole || 'teacher')}) · ${escapeHtml(changedAt)}</p>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
     const noticesList = document.getElementById('adm-notices-list');
     const notices = state.adminData.notices || [];
     if (noticesList) {
@@ -1711,6 +1749,12 @@
         showToast(err.message, true);
       }
     });
+  });
+
+  document.getElementById('adm-open-logs-btn').addEventListener('click', () => {
+    state.activeAdminTab = 'logs';
+    renderAdminTabs();
+    renderAdminAuditLogs();
   });
 
   document.getElementById('adm-breakdown-group-filter').addEventListener('change', renderAdminOverview);
