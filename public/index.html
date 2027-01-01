@@ -126,6 +126,7 @@
         <div class="subnav-tabs" role="tablist">
           <button class="subnav-tab active" data-teacher-tab="take" type="button">Take Attendance</button>
           <button class="subnav-tab" data-teacher-tab="history" type="button">History &amp; Reports</button>
+          <button class="subnav-tab" data-teacher-tab="notices" type="button">Requests &amp; Notices <span id="teacher-req-badge" class="badge-count hidden">0</span></button>
         </div>
         <div class="subnav-actions">
           <button id="open-export-modal-btn" class="btn btn-outline btn-sm" type="button">
@@ -286,6 +287,57 @@
           </div>
         </div>
       </div>
+
+      <!-- TAB 3: REQUESTS & NOTICES -->
+      <div id="teacher-tab-notices" class="teacher-panel hidden">
+        <div class="two-col-grid">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Correction &amp; Leave Requests</h2>
+                <p class="muted">Approve to automatically mark the student Present, or reject with a note.</p>
+              </div>
+            </div>
+            <div id="teacher-requests-list" class="notices-list"></div>
+          </div>
+
+          <div class="stack-form">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Post Notice to Students</h2>
+                  <p class="muted">Share class schedules, cancelled lectures, or exam updates.</p>
+                </div>
+              </div>
+              <form id="teacher-notice-form" class="stack-form">
+                <div class="field">
+                  <label for="notice-target-class">Target Subject</label>
+                  <select id="notice-target-class"></select>
+                </div>
+                <div class="field">
+                  <label for="notice-title">Title</label>
+                  <input id="notice-title" type="text" maxlength="120" placeholder="e.g. Extra Lecture Tomorrow" required />
+                </div>
+                <div class="field">
+                  <label for="notice-message">Message</label>
+                  <textarea id="notice-message" rows="3" maxlength="1000" placeholder="Write announcement for students..." required></textarea>
+                </div>
+                <button type="submit" class="btn btn-primary">Post Notice</button>
+              </form>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Active Notices</h2>
+                  <p class="muted">Visible in matching students' portals.</p>
+                </div>
+              </div>
+              <div id="teacher-notices-list" class="notices-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- Export Excel Filter Modal -->
@@ -440,6 +492,42 @@
               </div>
             </div>
             <div id="adm-class-bars" class="classes-list"></div>
+          </div>
+        </div>
+
+        <div class="two-col-grid" style="margin-top:16px;">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Broadcast Notice</h2>
+                <p class="muted">Send an announcement to all students or a specific class.</p>
+              </div>
+            </div>
+            <form id="adm-notice-form" class="stack-form">
+              <div class="field">
+                <label for="adm-notice-group">Target Class</label>
+                <select id="adm-notice-group"></select>
+              </div>
+              <div class="field">
+                <label for="adm-notice-title">Title</label>
+                <input id="adm-notice-title" type="text" maxlength="120" placeholder="e.g. Mid-Semester Exam Dates" required />
+              </div>
+              <div class="field">
+                <label for="adm-notice-message">Message</label>
+                <textarea id="adm-notice-message" rows="3" maxlength="1000" placeholder="Write announcement..." required></textarea>
+              </div>
+              <button type="submit" class="btn btn-primary">Publish Notice</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Published Notices</h2>
+                <p class="muted">All active announcements across the school.</p>
+              </div>
+            </div>
+            <div id="adm-notices-list" class="notices-list"></div>
           </div>
         </div>
       </div>

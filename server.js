@@ -156,11 +156,15 @@ function computeStudentStats(state, studentId) {
   const byClassMap = {};
 
   enrolledSubjects.forEach((subj) => {
+    const teacherNames = state.teachers
+      .filter((t) => Array.isArray(t.classIds) && t.classIds.includes(subj.id))
+      .map((t) => t.name);
     byClassMap[subj.id] = {
       classId: subj.id,
       className: subj.name,
       classCode: subj.code,
       schedule: subj.schedule,
+      teacherNames,
       present: 0,
       late: 0,
       absent: 0,
@@ -182,6 +186,7 @@ function computeStudentStats(state, studentId) {
     const subj = state.classes.find((c) => c.id === rec.classId);
     const status = entry.status === 'absent' ? 'absent' : 'present';
     history.push({
+      recordId: rec.id,
       date: rec.date,
       time: rec.time || '',
       classId: rec.classId,
@@ -216,6 +221,35 @@ function computeStudentStats(state, studentId) {
   const overallAttended = totalPresent + totalLate;
   const overallPercentage = totalSessions > 0 ? Math.round((overallAttended / totalSessions) * 100) : 0;
 
+  const notices = (state.notices || [])
+    .filter((n) => {
+      if (!n.classId && !n.classGroupId) return true;
+      if (n.classId && student.classIds.includes(n.classId)) return true;
+      if (n.classGroupId && groupIds.includes(n.classGroupId)) return true;
+      return false;
+    })
+    .map((n) => {
+      const subj = n.classId ? state.classes.find((c) => c.id === n.classId) : null;
+      const grp = n.classGroupId ? state.classGroups.find((g) => g.id === n.classGroupId) : null;
+      return {
+        ...n,
+        targetLabel: subj ? `${subj.code} — ${subj.name}` : (grp ? grp.name : 'All Classes')
+      };
+    })
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+  const correctionRequests = (state.correctionRequests || [])
+    .filter((q) => q.studentId.toUpperCase() === student.id.toUpperCase())
+    .map((q) => {
+      const subj = state.classes.find((c) => c.id === q.classId);
+      return {
+        ...q,
+        classCode: subj ? subj.code : q.classId,
+        className: subj ? subj.name : q.classId
+      };
+    })
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
   return {
     student: {
       id: student.id,
@@ -235,7 +269,9 @@ function computeStudentStats(state, studentId) {
       percentage: overallPercentage
     },
     byClass,
-    history
+    history,
+    notices,
+    correctionRequests
   };
 }
 
@@ -501,13 +537,42 @@ async function handleApi(req, res, parsedUrl) {
       };
     });
 
+    const subjectIdsSet = new Set(subjects.map((c) => c.id));
+    const notices = (state.notices || [])
+      .filter((n) => (!n.classId && !n.classGroupId) || (n.classId && subjectIdsSet.has(n.classId)) || (teacher && n.authorId === teacher.id))
+      .map((n) => {
+        const subj = n.classId ? state.classes.find((c) => c.id === n.classId) : null;
+        const grp = n.classGroupId ? state.classGroups.find((g) => g.id === n.classGroupId) : null;
+        return {
+          ...n,
+          targetLabel: subj ? `${subj.code} — ${subj.name}` : (grp ? grp.name : 'All Classes')
+        };
+      })
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+    const correctionRequests = (state.correctionRequests || [])
+      .filter((q) => subjectIdsSet.has(q.classId))
+      .map((q) => {
+        const stu = state.students.find((s) => s.id.toUpperCase() === q.studentId.toUpperCase());
+        const subj = state.classes.find((c) => c.id === q.classId);
+        return {
+          ...q,
+          studentName: stu ? stu.name : q.studentId,
+          classCode: subj ? subj.code : q.classId,
+          className: subj ? subj.name : q.classId
+        };
+      })
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
     return sendJSON(res, 200, {
       teacher: teacher
         ? { id: teacher.id, name: teacher.name, department: teacher.department }
         : { name: 'Faculty', department: 'General' },
       classes: subjects,
       students: studentsWithStats,
-      records: state.records
+      records: state.records,
+      notices,
+      correctionRequests
     });
   }
 
@@ -572,7 +637,15 @@ async function handleApi(req, res, parsedUrl) {
       teachers: state.teachers,
       classes,
       students,
-      atRiskStudents
+      atRiskStudents,
+      notices: (state.notices || []).map((n) => {
+        const subj = n.classId ? state.classes.find((c) => c.id === n.classId) : null;
+        const grp = n.classGroupId ? state.classGroups.find((g) => g.id === n.classGroupId) : null;
+        return {
+          ...n,
+          targetLabel: subj ? `${subj.code} — ${subj.name}` : (grp ? grp.name : 'All Classes')
+        };
+      })
     });
   }
 
@@ -936,6 +1009,121 @@ async function handleApi(req, res, parsedUrl) {
       return sendJSON(res, 404, { error: 'Student not found.' });
     }
     return sendJSON(res, 200, stats);
+  }
+
+  // ==================== NOTICES & CORRECTION REQUESTS ====================
+  if (req.method === 'POST' && pathname === '/api/notices') {
+    const body = await parseBody(req);
+    const title = String(body.title || '').trim().slice(0, 120);
+    const message = String(body.message || '').trim().slice(0, 1000);
+    const classId = String(body.classId || '').trim();
+    const classGroupId = String(body.classGroupId || '').trim();
+    const authorId = String(body.authorId || '').trim();
+    const authorName = String(body.authorName || 'Faculty').trim().slice(0, 80);
+    const authorRole = body.authorRole === 'admin' ? 'admin' : 'teacher';
+
+    if (!title || !message) {
+      return sendJSON(res, 400, { error: 'Notice title and message are required.' });
+    }
+    const notice = await db.createNotice({
+      id: `NTC_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      message,
+      classId,
+      classGroupId,
+      authorId,
+      authorName,
+      authorRole,
+      createdAt: new Date().toISOString()
+    });
+    return sendJSON(res, 201, { ok: true, notice });
+  }
+
+  const noticeDeleteMatch = /^\/api\/notices\/([^/]+)$/.exec(pathname);
+  if (req.method === 'DELETE' && noticeDeleteMatch) {
+    const noticeId = decodeURIComponent(noticeDeleteMatch[1]).trim();
+    const deleted = await db.deleteNotice(noticeId);
+    if (!deleted) {
+      return sendJSON(res, 404, { error: 'Notice not found.' });
+    }
+    return sendJSON(res, 200, { ok: true });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/student/correction-request') {
+    const body = await parseBody(req);
+    const studentId = String(body.studentId || '').trim().toUpperCase();
+    const recordId = String(body.recordId || '').trim();
+    const reason = String(body.reason || '').trim().slice(0, 500);
+
+    if (!studentId || !recordId || !reason) {
+      return sendJSON(res, 400, { error: 'Student ID, attendance session, and reason are required.' });
+    }
+    const state = await db.getFullState();
+    const student = state.students.find((s) => s.id.toUpperCase() === studentId);
+    if (!student) {
+      return sendJSON(res, 404, { error: 'Student not found.' });
+    }
+    const record = state.records.find((r) => r.id === recordId);
+    if (!record) {
+      return sendJSON(res, 404, { error: 'Attendance record not found.' });
+    }
+    const entry = record.entries[student.id];
+    if (!entry || entry.status !== 'absent') {
+      return sendJSON(res, 400, { error: 'Only absent sessions can be submitted for review.' });
+    }
+    const existingPending = (state.correctionRequests || []).find(
+      (q) => q.recordId === recordId && q.studentId.toUpperCase() === student.id.toUpperCase() && q.status === 'pending'
+    );
+    if (existingPending) {
+      return sendJSON(res, 409, { error: 'A review request for this lecture is already pending.' });
+    }
+
+    const reqItem = await db.createCorrectionRequest({
+      id: `REQ_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      recordId: record.id,
+      studentId: student.id,
+      classId: record.classId,
+      date: record.date,
+      time: record.time || '',
+      reason,
+      status: 'pending',
+      teacherNote: '',
+      createdAt: new Date().toISOString(),
+      resolvedAt: ''
+    });
+    return sendJSON(res, 201, { ok: true, request: reqItem });
+  }
+
+  const reqActionMatch = /^\/api\/teacher\/correction-requests\/([^/]+)$/.exec(pathname);
+  if (req.method === 'PATCH' && reqActionMatch) {
+    const reqId = decodeURIComponent(reqActionMatch[1]).trim();
+    const body = await parseBody(req);
+    const status = body.status === 'approved' ? 'approved' : (body.status === 'rejected' ? 'rejected' : '');
+    const teacherNote = String(body.teacherNote || '').trim().slice(0, 300);
+
+    if (!status) {
+      return sendJSON(res, 400, { error: 'Status must be approved or rejected.' });
+    }
+    const state = await db.getFullState();
+    const reqItem = (state.correctionRequests || []).find((q) => q.id === reqId);
+    if (!reqItem) {
+      return sendJSON(res, 404, { error: 'Correction request not found.' });
+    }
+
+    reqItem.status = status;
+    reqItem.teacherNote = teacherNote;
+    reqItem.resolvedAt = new Date().toISOString();
+    await db.updateCorrectionRequest(reqItem);
+
+    if (status === 'approved') {
+      const record = state.records.find((r) => r.id === reqItem.recordId);
+      if (record) {
+        record.entries = { ...(record.entries || {}), [reqItem.studentId]: { status: 'present' } };
+        record.updatedAt = new Date().toISOString();
+        await db.upsertAttendanceRecord(record);
+      }
+    }
+    return sendJSON(res, 200, { ok: true, request: reqItem });
   }
 
   return false;

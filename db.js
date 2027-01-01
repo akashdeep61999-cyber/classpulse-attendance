@@ -15,7 +15,9 @@ function createSeedData() {
     teachers: [],
     classes: [],
     students: [],
-    records: []
+    records: [],
+    notices: [],
+    correctionRequests: []
   };
 }
 
@@ -94,6 +96,14 @@ function readJsonDB() {
     db.students = [];
     changed = true;
   }
+  if (!Array.isArray(db.notices)) {
+    db.notices = [];
+    changed = true;
+  }
+  if (!Array.isArray(db.correctionRequests)) {
+    db.correctionRequests = [];
+    changed = true;
+  }
   if (changed) writeJsonDB(db);
   return db;
 }
@@ -162,6 +172,32 @@ async function initPostgresDB() {
       );
 
       ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS time TEXT DEFAULT '';
+
+      CREATE TABLE IF NOT EXISTS notices (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        class_group_id TEXT DEFAULT '',
+        class_id TEXT DEFAULT '',
+        author_id TEXT DEFAULT '',
+        author_name TEXT NOT NULL,
+        author_role TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS correction_requests (
+        id TEXT PRIMARY KEY,
+        record_id TEXT NOT NULL,
+        student_id TEXT NOT NULL,
+        class_id TEXT NOT NULL,
+        date TEXT NOT NULL,
+        time TEXT DEFAULT '',
+        reason TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        teacher_note TEXT DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        resolved_at TEXT DEFAULT ''
+      );
     `);
 
     const { rows: adminRows } = await client.query("SELECT COUNT(*)::int AS cnt FROM app_settings WHERE key = 'admin'");
@@ -192,13 +228,15 @@ async function getFullState() {
   }
 
   const p = getPool();
-  const [adminRes, groupsRes, teachersRes, classesRes, studentsRes, recordsRes] = await Promise.all([
+  const [adminRes, groupsRes, teachersRes, classesRes, studentsRes, recordsRes, noticesRes, requestsRes] = await Promise.all([
     p.query("SELECT value FROM app_settings WHERE key = 'admin'"),
     p.query('SELECT id, name FROM class_groups ORDER BY name ASC'),
     p.query('SELECT id, username, name, department, passcode, class_ids FROM teachers ORDER BY id ASC'),
     p.query('SELECT id, name, code, schedule, class_group_id FROM classes ORDER BY code ASC'),
     p.query('SELECT id, name, pin, class_group_id, class_group_ids, class_ids FROM students ORDER BY id ASC'),
-    p.query('SELECT id, class_id, date, time, updated_at, entries FROM attendance_records ORDER BY date DESC')
+    p.query('SELECT id, class_id, date, time, updated_at, entries FROM attendance_records ORDER BY date DESC'),
+    p.query('SELECT id, title, message, class_group_id, class_id, author_id, author_name, author_role, created_at FROM notices ORDER BY created_at DESC'),
+    p.query('SELECT id, record_id, student_id, class_id, date, time, reason, status, teacher_note, created_at, resolved_at FROM correction_requests ORDER BY created_at DESC')
   ]);
 
   const admin = adminRes.rows[0]
@@ -243,6 +281,30 @@ async function getFullState() {
       time: r.time || '',
       updatedAt: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at),
       entries: r.entries || {}
+    })),
+    notices: noticesRes.rows.map((n) => ({
+      id: n.id,
+      title: n.title,
+      message: n.message,
+      classGroupId: n.class_group_id || '',
+      classId: n.class_id || '',
+      authorId: n.author_id || '',
+      authorName: n.author_name,
+      authorRole: n.author_role,
+      createdAt: n.created_at instanceof Date ? n.created_at.toISOString() : String(n.created_at)
+    })),
+    correctionRequests: requestsRes.rows.map((q) => ({
+      id: q.id,
+      recordId: q.record_id,
+      studentId: q.student_id,
+      classId: q.class_id,
+      date: q.date,
+      time: q.time || '',
+      reason: q.reason,
+      status: q.status || 'pending',
+      teacherNote: q.teacher_note || '',
+      createdAt: q.created_at instanceof Date ? q.created_at.toISOString() : String(q.created_at),
+      resolvedAt: q.resolved_at || ''
     }))
   };
 }
@@ -649,6 +711,92 @@ async function deleteClass(classId) {
   }
 }
 
+async function createNotice(notice) {
+  if (!isPostgresEnabled()) {
+    const db = readJsonDB();
+    db.notices.unshift(notice);
+    writeJsonDB(db);
+    return notice;
+  }
+
+  await getPool().query(
+    `INSERT INTO notices (id, title, message, class_group_id, class_id, author_id, author_name, author_role, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [
+      notice.id,
+      notice.title,
+      notice.message,
+      notice.classGroupId || '',
+      notice.classId || '',
+      notice.authorId || '',
+      notice.authorName,
+      notice.authorRole,
+      notice.createdAt
+    ]
+  );
+  return notice;
+}
+
+async function deleteNotice(noticeId) {
+  if (!isPostgresEnabled()) {
+    const db = readJsonDB();
+    const before = db.notices.length;
+    db.notices = db.notices.filter((n) => n.id !== noticeId);
+    if (db.notices.length === before) return false;
+    writeJsonDB(db);
+    return true;
+  }
+
+  const res = await getPool().query('DELETE FROM notices WHERE id = $1', [noticeId]);
+  return res.rowCount > 0;
+}
+
+async function createCorrectionRequest(reqItem) {
+  if (!isPostgresEnabled()) {
+    const db = readJsonDB();
+    db.correctionRequests.unshift(reqItem);
+    writeJsonDB(db);
+    return reqItem;
+  }
+
+  await getPool().query(
+    `INSERT INTO correction_requests (id, record_id, student_id, class_id, date, time, reason, status, teacher_note, created_at, resolved_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [
+      reqItem.id,
+      reqItem.recordId,
+      reqItem.studentId,
+      reqItem.classId,
+      reqItem.date,
+      reqItem.time || '',
+      reqItem.reason,
+      reqItem.status || 'pending',
+      reqItem.teacherNote || '',
+      reqItem.createdAt,
+      reqItem.resolvedAt || ''
+    ]
+  );
+  return reqItem;
+}
+
+async function updateCorrectionRequest(reqItem) {
+  if (!isPostgresEnabled()) {
+    const db = readJsonDB();
+    const idx = db.correctionRequests.findIndex((q) => q.id === reqItem.id);
+    if (idx >= 0) db.correctionRequests[idx] = reqItem;
+    writeJsonDB(db);
+    return reqItem;
+  }
+
+  await getPool().query(
+    `UPDATE correction_requests
+     SET status = $2, teacher_note = $3, resolved_at = $4
+     WHERE id = $1`,
+    [reqItem.id, reqItem.status, reqItem.teacherNote || '', reqItem.resolvedAt || '']
+  );
+  return reqItem;
+}
+
 module.exports = {
   initDB,
   getStorageMode,
@@ -667,5 +815,9 @@ module.exports = {
   deleteTeacher,
   createClass,
   updateClass,
-  deleteClass
+  deleteClass,
+  createNotice,
+  deleteNotice,
+  createCorrectionRequest,
+  updateCorrectionRequest
 };

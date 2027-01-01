@@ -41,6 +41,7 @@
           <span id="header-user-sub" class="user-sub">Roll No.</span>
         </div>
         <div class="header-actions">
+          <button id="stu-refresh-btn" class="btn btn-outline btn-sm" type="button">Refresh</button>
           <button id="stu-change-pin-btn" class="btn btn-outline btn-sm" type="button">Change Password</button>
           <button id="logout-btn" class="btn btn-ghost btn-sm" type="button">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -109,6 +110,12 @@
             <span id="student-standing-badge" class="status-pill present">Good Standing</span>
             <h1 id="student-welcome-name">Student Name</h1>
             <p id="student-welcome-meta" class="muted">Roll No.: — · Minimum target: 75%</p>
+            <p id="stu-overall-target-msg" class="target-hint muted"></p>
+            <div class="stu-hero-actions">
+              <button id="stu-export-btn" class="btn btn-outline btn-sm" type="button">Download CSV Report</button>
+              <button id="stu-print-btn" class="btn btn-outline btn-sm" type="button">Print Summary</button>
+              <span id="stu-last-updated" class="muted" style="font-size:0.78rem;"></span>
+            </div>
           </div>
         </div>
 
@@ -128,31 +135,95 @@
         </div>
       </div>
 
+      <!-- Per-Subject Low Attendance Alert -->
+      <div id="stu-low-alert-banner" class="alert-banner hidden" role="alert"></div>
+
       <!-- Subject Breakdown -->
       <div class="section-block">
-        <h2 class="block-title">Attendance by Subject</h2>
+        <div class="section-head-row">
+          <h2 class="block-title">Attendance by Subject</h2>
+          <span class="muted" style="font-size:0.82rem;">Click any subject card to filter its history log</span>
+        </div>
         <div id="student-subject-grid" class="subject-grid"></div>
       </div>
 
+      <!-- Target Simulator & Class Notices -->
+      <div class="two-col-grid section-block">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>75% Target Simulator</h2>
+              <p class="muted">Plan upcoming classes to see how your attendance % changes.</p>
+            </div>
+          </div>
+          <div class="stack-form">
+            <div class="field">
+              <label for="sim-subject-select">Calculate For</label>
+              <select id="sim-subject-select"></select>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="sim-attend-input">Attend Next (lectures)</label>
+                <input id="sim-attend-input" type="number" min="0" max="200" value="0" />
+              </div>
+              <div class="field">
+                <label for="sim-miss-input">Miss Next (lectures)</label>
+                <input id="sim-miss-input" type="number" min="0" max="200" value="0" />
+              </div>
+            </div>
+            <div id="sim-result-box" class="sim-result-box"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Class Notices &amp; Updates</h2>
+              <p class="muted">Announcements from your teachers and admin.</p>
+            </div>
+          </div>
+          <div id="stu-notices-list" class="notices-list"></div>
+        </div>
+      </div>
+
+      <!-- Student Correction / Leave Requests (shown if student has submitted requests) -->
+      <div id="stu-my-requests-card" class="card section-block hidden">
+        <div class="card-header">
+          <div>
+            <h2>My Correction / Leave Requests</h2>
+            <p class="muted">Status of absence reviews submitted to your teachers.</p>
+          </div>
+        </div>
+        <div id="stu-my-requests-list" class="notices-list"></div>
+      </div>
+
       <!-- Personal Attendance History -->
-      <div class="card table-card">
+      <div id="stu-log-card" class="card table-card">
         <div class="card-header">
           <div>
             <h2>My Attendance Log</h2>
-            <p class="muted">Complete date-by-date record across all your subjects.</p>
+            <p class="muted">Complete record across all your subjects.</p>
           </div>
-          <div class="filter-row">
-            <select id="stu-filter-class" class="compact-select">
-              <option value="all">All Subjects</option>
-            </select>
-            <select id="stu-filter-status" class="compact-select">
-              <option value="all">All Statuses</option>
-              <option value="present">Present</option>
-              <option value="absent">Absent</option>
-            </select>
+          <div class="subnav-tabs" role="tablist">
+            <button id="stu-view-table-btn" class="subnav-tab active" type="button">Table View</button>
+            <button id="stu-view-calendar-btn" class="subnav-tab" type="button">Calendar View</button>
           </div>
         </div>
-        <div class="table-responsive">
+        <div class="stu-log-filters">
+          <select id="stu-filter-class" class="compact-select">
+            <option value="all">All Subjects</option>
+          </select>
+          <select id="stu-filter-status" class="compact-select">
+            <option value="all">All Statuses</option>
+            <option value="present">Present</option>
+            <option value="absent">Absent</option>
+          </select>
+          <input id="stu-filter-from" type="date" aria-label="From Date" title="From Date" />
+          <input id="stu-filter-to" type="date" aria-label="Till Date" title="Till Date" />
+          <button id="stu-filter-reset" class="btn btn-ghost btn-sm" type="button">Reset</button>
+        </div>
+
+        <div id="stu-table-wrap" class="table-responsive">
           <table class="data-table">
             <thead>
               <tr>
@@ -160,10 +231,24 @@
                 <th>Time</th>
                 <th>Subject</th>
                 <th>Status</th>
+                <th>Action</th>
               </tr>
             </thead>
             <tbody id="student-history-tbody"></tbody>
           </table>
+        </div>
+
+        <div id="stu-calendar-wrap" class="hidden">
+          <div class="cal-header">
+            <button id="stu-cal-prev" class="btn btn-outline btn-sm" type="button">&larr; Prev</button>
+            <strong id="stu-cal-month-label"></strong>
+            <button id="stu-cal-next" class="btn btn-outline btn-sm" type="button">Next &rarr;</button>
+          </div>
+          <div class="cal-weekdays">
+            <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+          </div>
+          <div id="stu-cal-grid" class="cal-grid"></div>
+          <div id="stu-cal-day-detail" class="cal-day-detail"></div>
         </div>
       </div>
     </div>
@@ -211,6 +296,30 @@
         <div class="modal-actions">
           <button id="cancel-stu-cp-modal" type="button" class="btn btn-outline">Cancel</button>
           <button type="submit" class="btn btn-primary">Update Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Correction / Leave Request Modal -->
+  <div id="stu-correction-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="stu-req-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="stu-req-modal-title">Request Attendance Review</h2>
+          <p id="stu-req-modal-sub" class="muted"></p>
+        </div>
+        <button id="close-stu-req-modal" class="btn btn-ghost btn-sm" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="stu-correction-form" class="stack-form">
+        <div class="field">
+          <label for="stu-req-reason">Reason / Note (e.g. Medical leave, Duty leave, Present in lecture)</label>
+          <textarea id="stu-req-reason" rows="3" maxlength="500" placeholder="Explain briefly why this absence should be reviewed..." required></textarea>
+        </div>
+        <p id="stu-req-error" class="form-error hidden"></p>
+        <div class="modal-actions">
+          <button id="cancel-stu-req-modal" type="button" class="btn btn-outline">Cancel</button>
+          <button type="submit" class="btn btn-primary">Submit Request</button>
         </div>
       </form>
     </div>

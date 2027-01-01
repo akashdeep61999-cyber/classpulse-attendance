@@ -467,6 +467,7 @@
     renderTeacherTabs();
     renderRollCallTable();
     renderHistoryTab();
+    renderTeacherRequestsAndNotices();
   }
 
   function populateClassSelectors() {
@@ -474,6 +475,7 @@
     const takeSelect = document.getElementById('take-class-select');
     const reportSelect = document.getElementById('report-class-filter');
     const exportSelect = document.getElementById('export-class-select');
+    const noticeTarget = document.getElementById('notice-target-class');
 
     const formatLabel = (c) => c.classGroupName
       ? `${c.code} — ${c.name} (${c.classGroupName})`
@@ -498,6 +500,15 @@
       reportSelect.value = prevReportVal;
     }
     exportSelect.innerHTML = allOptions;
+    if (noticeTarget) {
+      const prevNoticeTarget = noticeTarget.value;
+      noticeTarget.innerHTML = `<option value="">All Students</option>` + classes
+        .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(formatLabel(c))}</option>`)
+        .join('');
+      if (prevNoticeTarget && Array.from(noticeTarget.options).some((o) => o.value === prevNoticeTarget)) {
+        noticeTarget.value = prevNoticeTarget;
+      }
+    }
   }
 
   function getEnrolledStudents(classId) {
@@ -718,10 +729,142 @@
     document.querySelectorAll('[data-teacher-tab]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.teacherTab === state.activeTeacherTab);
     });
-    ['take', 'history'].forEach((t) => {
+    ['take', 'history', 'notices'].forEach((t) => {
       document.getElementById(`teacher-tab-${t}`).classList.toggle('hidden', state.activeTeacherTab !== t);
     });
   }
+
+  function renderTeacherRequestsAndNotices() {
+    if (!state.teacherData) return;
+    const requests = state.teacherData.correctionRequests || [];
+    const notices = state.teacherData.notices || [];
+    const pendingCount = requests.filter((q) => q.status === 'pending').length;
+
+    const badge = document.getElementById('teacher-req-badge');
+    if (badge) {
+      badge.textContent = String(pendingCount);
+      badge.classList.toggle('hidden', pendingCount === 0);
+    }
+
+    const reqList = document.getElementById('teacher-requests-list');
+    if (requests.length === 0) {
+      reqList.innerHTML = `<p class="muted">No student correction or leave requests yet.</p>`;
+    } else {
+      reqList.innerHTML = requests.map((q) => {
+        const pill = q.status === 'approved' ? 'present' : (q.status === 'rejected' ? 'absent' : 'late');
+        const label = q.status === 'approved' ? 'Approved' : (q.status === 'rejected' ? 'Rejected' : 'Pending');
+        const timeTag = q.time ? ` · ${formatDisplayTime(q.time)}` : '';
+        const actionsHtml = q.status === 'pending'
+          ? `
+            <div class="req-actions">
+              <button type="button" class="btn btn-soft-green btn-sm" data-req-id="${escapeHtml(q.id)}" data-req-action="approved">Approve (Mark Present)</button>
+              <button type="button" class="btn btn-soft-red btn-sm" data-req-id="${escapeHtml(q.id)}" data-req-action="rejected">Reject</button>
+            </div>
+          `
+          : (q.teacherNote ? `<p class="muted" style="margin-top:4px;"><strong>Note:</strong> ${escapeHtml(q.teacherNote)}</p>` : '');
+        return `
+          <div class="notice-item">
+            <div class="notice-head">
+              <div>
+                <strong>${escapeHtml(q.studentName)}</strong> <span class="mono">(${escapeHtml(q.studentId)})</span>
+                <p class="muted">${escapeHtml(q.classCode)} · ${escapeHtml(formatDisplayDate(q.date))}${escapeHtml(timeTag)}</p>
+              </div>
+              <span class="status-pill ${pill}">${label}</span>
+            </div>
+            <p>${escapeHtml(q.reason)}</p>
+            ${actionsHtml}
+          </div>
+        `;
+      }).join('');
+    }
+
+    const noticeList = document.getElementById('teacher-notices-list');
+    if (notices.length === 0) {
+      noticeList.innerHTML = `<p class="muted">No notices posted yet.</p>`;
+    } else {
+      noticeList.innerHTML = notices.map((n) => `
+        <div class="notice-item">
+          <div class="notice-head">
+            <div>
+              <strong>${escapeHtml(n.title)}</strong>
+              <span class="code-chip">${escapeHtml(n.targetLabel || 'All Students')}</span>
+            </div>
+            <button type="button" class="btn btn-danger-ghost btn-sm" data-delete-notice="${escapeHtml(n.id)}">Delete</button>
+          </div>
+          <p>${escapeHtml(n.message)}</p>
+          <p class="muted" style="font-size:0.76rem; margin-top:4px;">By ${escapeHtml(n.authorName)} · ${escapeHtml(new Date(n.createdAt).toLocaleDateString())}</p>
+        </div>
+      `).join('');
+    }
+  }
+
+  document.getElementById('teacher-requests-list').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-req-action]');
+    if (!btn) return;
+    const reqId = btn.dataset.reqId;
+    const status = btn.dataset.reqAction;
+    let teacherNote = '';
+    if (status === 'rejected') {
+      const note = window.prompt('Optional note for student (or leave blank):');
+      if (note === null) return;
+      teacherNote = note.trim();
+    }
+    await withBtnLoading(btn, status === 'approved' ? 'Approving...' : 'Rejecting...', async () => {
+      try {
+        await apiRequest(`/api/teacher/correction-requests/${encodeURIComponent(reqId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status, teacherNote })
+        });
+        showToast(status === 'approved' ? 'Request approved & attendance updated to Present' : 'Request rejected');
+        await loadTeacherDashboard();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+
+  document.getElementById('teacher-notice-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const classId = document.getElementById('notice-target-class').value;
+    const title = document.getElementById('notice-title').value.trim();
+    const message = document.getElementById('notice-message').value.trim();
+    const submitBtn = e.target.querySelector('[type="submit"]');
+    await withBtnLoading(submitBtn, 'Posting...', async () => {
+      try {
+        await apiRequest('/api/notices', {
+          method: 'POST',
+          body: JSON.stringify({
+            title,
+            message,
+            classId,
+            authorId: state.session && state.session.user ? state.session.user.id : '',
+            authorName: state.session && state.session.user ? state.session.user.name : 'Faculty',
+            authorRole: 'teacher'
+          })
+        });
+        e.target.reset();
+        showToast('Notice published');
+        await loadTeacherDashboard();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+
+  document.getElementById('teacher-notices-list').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-delete-notice]');
+    if (!btn) return;
+    const noticeId = btn.dataset.deleteNotice;
+    await withBtnLoading(btn, 'Deleting...', async () => {
+      try {
+        await apiRequest(`/api/notices/${encodeURIComponent(noticeId)}`, { method: 'DELETE' });
+        showToast('Notice deleted');
+        await loadTeacherDashboard();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
 
   function getFilteredTeacherRecords({ classId, fromDate, toDate }) {
     const allowedIds = new Set(state.teacherData.classes.map((c) => c.id));
@@ -1119,6 +1262,15 @@
     if (prevSubjFilter && Array.from(subjFilterGroup.options).some((o) => o.value === prevSubjFilter)) {
       subjFilterGroup.value = prevSubjFilter;
     }
+
+    const admNoticeGroup = document.getElementById('adm-notice-group');
+    if (admNoticeGroup) {
+      const prevAdmNotice = admNoticeGroup.value;
+      admNoticeGroup.innerHTML = `<option value="">All Classes</option>` + options;
+      if (prevAdmNotice && Array.from(admNoticeGroup.options).some((o) => o.value === prevAdmNotice)) {
+        admNoticeGroup.value = prevAdmNotice;
+      }
+    }
   }
 
   async function loadAdminPanel() {
@@ -1179,7 +1331,72 @@
         `;
       }).join('');
     }
+
+    const noticesList = document.getElementById('adm-notices-list');
+    const notices = state.adminData.notices || [];
+    if (noticesList) {
+      if (notices.length === 0) {
+        noticesList.innerHTML = `<p class="muted">No notices published yet.</p>`;
+      } else {
+        noticesList.innerHTML = notices.map((n) => `
+          <div class="notice-item">
+            <div class="notice-head">
+              <div>
+                <strong>${escapeHtml(n.title)}</strong>
+                <span class="code-chip">${escapeHtml(n.targetLabel || 'All Classes')}</span>
+              </div>
+              <button type="button" class="btn btn-danger-ghost btn-sm" data-delete-adm-notice="${escapeHtml(n.id)}">Delete</button>
+            </div>
+            <p>${escapeHtml(n.message)}</p>
+            <p class="muted" style="font-size:0.76rem; margin-top:4px;">By ${escapeHtml(n.authorName)} · ${escapeHtml(new Date(n.createdAt).toLocaleDateString())}</p>
+          </div>
+        `).join('');
+      }
+    }
   }
+
+  document.getElementById('adm-notice-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const classGroupId = document.getElementById('adm-notice-group').value;
+    const title = document.getElementById('adm-notice-title').value.trim();
+    const message = document.getElementById('adm-notice-message').value.trim();
+    const submitBtn = e.target.querySelector('[type="submit"]');
+    await withBtnLoading(submitBtn, 'Publishing...', async () => {
+      try {
+        await apiRequest('/api/notices', {
+          method: 'POST',
+          body: JSON.stringify({
+            title,
+            message,
+            classGroupId,
+            authorId: 'ADMIN',
+            authorName: state.session && state.session.user ? state.session.user.name : 'Administrator',
+            authorRole: 'admin'
+          })
+        });
+        e.target.reset();
+        showToast('Notice published');
+        await loadAdminPanel();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+
+  document.getElementById('adm-notices-list').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-delete-adm-notice]');
+    if (!btn) return;
+    const id = btn.dataset.deleteAdmNotice;
+    await withBtnLoading(btn, 'Deleting...', async () => {
+      try {
+        await apiRequest(`/api/notices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        showToast('Notice deleted');
+        await loadAdminPanel();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
 
   function renderAdminClassGroups() {
     const groups = state.adminData.classGroups || [];
