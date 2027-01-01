@@ -277,6 +277,7 @@ function computeStudentStats(state, studentId) {
 
 function computeSubjectStats(state, subj) {
   const subjRecords = state.records.filter((r) => r.classId === subj.id);
+  const deletedCount = (state.deletedRecords || []).filter((d) => d.classId === subj.id).length;
   let totalEntries = 0;
   let attendedEntries = 0;
   subjRecords.forEach((rec) => {
@@ -293,7 +294,8 @@ function computeSubjectStats(state, subj) {
     classGroupName: group ? group.name : 'All Classes',
     enrolledCount,
     sessionCount: subjRecords.length,
-    attendanceRate: totalEntries > 0 ? Math.round((attendedEntries / totalEntries) * 100) : 100,
+    deletedCount,
+    attendanceRate: totalEntries > 0 ? Math.round((attendedEntries / totalEntries) * 100) : 0,
     assignedTeachers
   };
 }
@@ -619,8 +621,30 @@ async function handleApi(req, res, parsedUrl) {
       });
     });
 
-    const schoolRate = totalEntries > 0 ? Math.round((totalAttended / totalEntries) * 100) : 100;
+    const schoolRate = totalEntries > 0 ? Math.round((totalAttended / totalEntries) * 100) : 0;
     const atRiskStudents = students.filter((s) => s.totalSessions > 0 && s.overallPercentage < 75);
+
+    const deletedRecords = (state.deletedRecords || []).map((d) => {
+      const subj = state.classes.find((c) => c.id === d.classId);
+      const grp = subj && subj.classGroupId ? state.classGroups.find((g) => g.id === subj.classGroupId) : null;
+      const vals = Object.values(d.entries || {});
+      const presentCount = vals.filter((v) => v.status === 'present' || v.status === 'late').length;
+      return {
+        id: d.id,
+        originalRecordId: d.originalRecordId,
+        classId: d.classId,
+        classCode: subj ? subj.code : d.classId,
+        className: subj ? subj.name : d.classId,
+        classGroupName: grp ? grp.name : 'All Classes',
+        date: d.date,
+        time: d.time || '',
+        presentCount,
+        totalCount: vals.length,
+        deletedById: d.deletedById || '',
+        deletedByName: d.deletedByName || 'Teacher',
+        deletedAt: d.deletedAt
+      };
+    });
 
     return sendJSON(res, 200, {
       admin: { name: state.admin.name },
@@ -630,6 +654,7 @@ async function handleApi(req, res, parsedUrl) {
         totalClassGroups: classGroups.length,
         totalClasses: classes.length,
         totalSessions: state.records.length,
+        deletedSessionsCount: deletedRecords.length,
         schoolRate,
         atRiskCount: atRiskStudents.length
       },
@@ -638,6 +663,7 @@ async function handleApi(req, res, parsedUrl) {
       classes,
       students,
       atRiskStudents,
+      deletedRecords,
       notices: (state.notices || []).map((n) => {
         const subj = n.classId ? state.classes.find((c) => c.id === n.classId) : null;
         const grp = n.classGroupId ? state.classGroups.find((g) => g.id === n.classGroupId) : null;
@@ -914,9 +940,50 @@ async function handleApi(req, res, parsedUrl) {
   const attendanceDeleteMatch = /^\/api\/attendance\/([^/]+)$/.exec(pathname);
   if (req.method === 'DELETE' && attendanceDeleteMatch) {
     const recordId = decodeURIComponent(attendanceDeleteMatch[1]).trim();
+    const deletedById = String(parsedUrl.searchParams.get('deletedById') || '').trim();
+    const deletedByName = String(parsedUrl.searchParams.get('deletedByName') || 'Teacher').trim();
+
+    const state = await db.getFullState();
+    const existing = state.records.find((r) => r.id === recordId);
+    if (!existing) {
+      return sendJSON(res, 404, { error: 'Attendance record not found.' });
+    }
+
     const deleted = await db.deleteAttendanceRecord(recordId);
     if (!deleted) {
       return sendJSON(res, 404, { error: 'Attendance record not found.' });
+    }
+
+    await db.archiveDeletedRecord({
+      id: `DEL_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      originalRecordId: existing.id,
+      classId: existing.classId,
+      date: existing.date,
+      time: existing.time || '',
+      entries: existing.entries || {},
+      deletedById,
+      deletedByName,
+      deletedAt: new Date().toISOString()
+    });
+    return sendJSON(res, 200, { ok: true });
+  }
+
+  const deletedRestoreMatch = /^\/api\/admin\/deleted-records\/([^/]+)\/restore$/.exec(pathname);
+  if (req.method === 'POST' && deletedRestoreMatch) {
+    const deletedId = decodeURIComponent(deletedRestoreMatch[1]).trim();
+    const restored = await db.restoreDeletedRecord(deletedId);
+    if (!restored) {
+      return sendJSON(res, 404, { error: 'Deleted session record not found.' });
+    }
+    return sendJSON(res, 200, { ok: true, record: restored });
+  }
+
+  const deletedLogMatch = /^\/api\/admin\/deleted-records\/([^/]+)$/.exec(pathname);
+  if (req.method === 'DELETE' && deletedLogMatch) {
+    const deletedId = decodeURIComponent(deletedLogMatch[1]).trim();
+    const removed = await db.removeDeletedLog(deletedId);
+    if (!removed) {
+      return sendJSON(res, 404, { error: 'Deleted session log not found.' });
     }
     return sendJSON(res, 200, { ok: true });
   }

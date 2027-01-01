@@ -17,7 +17,8 @@ function createSeedData() {
     students: [],
     records: [],
     notices: [],
-    correctionRequests: []
+    correctionRequests: [],
+    deletedRecords: []
   };
 }
 
@@ -102,6 +103,10 @@ function readJsonDB() {
   }
   if (!Array.isArray(db.correctionRequests)) {
     db.correctionRequests = [];
+    changed = true;
+  }
+  if (!Array.isArray(db.deletedRecords)) {
+    db.deletedRecords = [];
     changed = true;
   }
   if (changed) writeJsonDB(db);
@@ -198,6 +203,18 @@ async function initPostgresDB() {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         resolved_at TEXT DEFAULT ''
       );
+
+      CREATE TABLE IF NOT EXISTS deleted_records (
+        id TEXT PRIMARY KEY,
+        original_record_id TEXT NOT NULL,
+        class_id TEXT NOT NULL,
+        date TEXT NOT NULL,
+        time TEXT DEFAULT '',
+        entries JSONB NOT NULL DEFAULT '{}'::jsonb,
+        deleted_by_id TEXT DEFAULT '',
+        deleted_by_name TEXT DEFAULT '',
+        deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
     `);
 
     const { rows: adminRows } = await client.query("SELECT COUNT(*)::int AS cnt FROM app_settings WHERE key = 'admin'");
@@ -228,7 +245,7 @@ async function getFullState() {
   }
 
   const p = getPool();
-  const [adminRes, groupsRes, teachersRes, classesRes, studentsRes, recordsRes, noticesRes, requestsRes] = await Promise.all([
+  const [adminRes, groupsRes, teachersRes, classesRes, studentsRes, recordsRes, noticesRes, requestsRes, deletedRes] = await Promise.all([
     p.query("SELECT value FROM app_settings WHERE key = 'admin'"),
     p.query('SELECT id, name FROM class_groups ORDER BY name ASC'),
     p.query('SELECT id, username, name, department, passcode, class_ids FROM teachers ORDER BY id ASC'),
@@ -236,7 +253,8 @@ async function getFullState() {
     p.query('SELECT id, name, pin, class_group_id, class_group_ids, class_ids FROM students ORDER BY id ASC'),
     p.query('SELECT id, class_id, date, time, updated_at, entries FROM attendance_records ORDER BY date DESC'),
     p.query('SELECT id, title, message, class_group_id, class_id, author_id, author_name, author_role, created_at FROM notices ORDER BY created_at DESC'),
-    p.query('SELECT id, record_id, student_id, class_id, date, time, reason, status, teacher_note, created_at, resolved_at FROM correction_requests ORDER BY created_at DESC')
+    p.query('SELECT id, record_id, student_id, class_id, date, time, reason, status, teacher_note, created_at, resolved_at FROM correction_requests ORDER BY created_at DESC'),
+    p.query('SELECT id, original_record_id, class_id, date, time, entries, deleted_by_id, deleted_by_name, deleted_at FROM deleted_records ORDER BY deleted_at DESC')
   ]);
 
   const admin = adminRes.rows[0]
@@ -305,6 +323,17 @@ async function getFullState() {
       teacherNote: q.teacher_note || '',
       createdAt: q.created_at instanceof Date ? q.created_at.toISOString() : String(q.created_at),
       resolvedAt: q.resolved_at || ''
+    })),
+    deletedRecords: deletedRes.rows.map((d) => ({
+      id: d.id,
+      originalRecordId: d.original_record_id,
+      classId: d.class_id,
+      date: d.date,
+      time: d.time || '',
+      entries: d.entries || {},
+      deletedById: d.deleted_by_id || '',
+      deletedByName: d.deleted_by_name || '',
+      deletedAt: d.deleted_at instanceof Date ? d.deleted_at.toISOString() : String(d.deleted_at)
     }))
   };
 }
@@ -797,6 +826,111 @@ async function updateCorrectionRequest(reqItem) {
   return reqItem;
 }
 
+async function archiveDeletedRecord(item) {
+  if (!isPostgresEnabled()) {
+    const db = readJsonDB();
+    db.deletedRecords.unshift(item);
+    writeJsonDB(db);
+    return item;
+  }
+
+  await getPool().query(
+    `INSERT INTO deleted_records (id, original_record_id, class_id, date, time, entries, deleted_by_id, deleted_by_name, deleted_at)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)`,
+    [
+      item.id,
+      item.originalRecordId,
+      item.classId,
+      item.date,
+      item.time || '',
+      JSON.stringify(item.entries || {}),
+      item.deletedById || '',
+      item.deletedByName || '',
+      item.deletedAt
+    ]
+  );
+  return item;
+}
+
+async function restoreDeletedRecord(deletedId) {
+  if (!isPostgresEnabled()) {
+    const db = readJsonDB();
+    const idx = db.deletedRecords.findIndex((d) => d.id === deletedId);
+    if (idx < 0) return null;
+    const item = db.deletedRecords[idx];
+    db.deletedRecords.splice(idx, 1);
+    let recId = item.originalRecordId || `${item.classId}_${item.date}${item.time ? '_' + item.time : ''}`;
+    if (db.records.some((r) => r.id === recId)) {
+      recId = `${recId}_restored_${Date.now().toString(36)}`;
+    }
+    const restored = {
+      id: recId,
+      classId: item.classId,
+      date: item.date,
+      time: item.time || '',
+      updatedAt: new Date().toISOString(),
+      entries: item.entries || {}
+    };
+    db.records.push(restored);
+    writeJsonDB(db);
+    return restored;
+  }
+
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    const findRes = await client.query(
+      'SELECT id, original_record_id, class_id, date, time, entries FROM deleted_records WHERE id = $1',
+      [deletedId]
+    );
+    if (findRes.rowCount === 0) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+    const row = findRes.rows[0];
+    let recId = row.original_record_id || `${row.class_id}_${row.date}${row.time ? '_' + row.time : ''}`;
+    const clashRes = await client.query('SELECT id FROM attendance_records WHERE id = $1', [recId]);
+    if (clashRes.rowCount > 0) {
+      recId = `${recId}_restored_${Date.now().toString(36)}`;
+    }
+    const nowIso = new Date().toISOString();
+    await client.query(
+      `INSERT INTO attendance_records (id, class_id, date, time, updated_at, entries)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+      [recId, row.class_id, row.date, row.time || '', nowIso, JSON.stringify(row.entries || {})]
+    );
+    await client.query('DELETE FROM deleted_records WHERE id = $1', [deletedId]);
+    await client.query('COMMIT');
+    return {
+      id: recId,
+      classId: row.class_id,
+      date: row.date,
+      time: row.time || '',
+      updatedAt: nowIso,
+      entries: row.entries || {}
+    };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function removeDeletedLog(deletedId) {
+  if (!isPostgresEnabled()) {
+    const db = readJsonDB();
+    const before = db.deletedRecords.length;
+    db.deletedRecords = db.deletedRecords.filter((d) => d.id !== deletedId);
+    if (db.deletedRecords.length === before) return false;
+    writeJsonDB(db);
+    return true;
+  }
+
+  const res = await getPool().query('DELETE FROM deleted_records WHERE id = $1', [deletedId]);
+  return res.rowCount > 0;
+}
+
 module.exports = {
   initDB,
   getStorageMode,
@@ -819,5 +953,8 @@ module.exports = {
   createNotice,
   deleteNotice,
   createCorrectionRequest,
-  updateCorrectionRequest
+  updateCorrectionRequest,
+  archiveDeletedRecord,
+  restoreDeletedRecord,
+  removeDeletedLog
 };

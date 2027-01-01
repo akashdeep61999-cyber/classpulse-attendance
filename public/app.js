@@ -1029,7 +1029,10 @@
       if (!window.confirm('Delete this recorded attendance session? This cannot be undone.')) return;
       await withBtnLoading(delBtn, 'Deleting...', async () => {
         try {
-          await apiRequest(`/api/attendance/${encodeURIComponent(recordId)}`, { method: 'DELETE' });
+          const teacherId = state.session && state.session.user ? (state.session.user.id || '') : '';
+          const teacherName = state.session && state.session.user ? (state.session.user.name || 'Teacher') : 'Teacher';
+          const q = new URLSearchParams({ deletedById: teacherId, deletedByName: teacherName }).toString();
+          await apiRequest(`/api/attendance/${encodeURIComponent(recordId)}?${q}`, { method: 'DELETE' });
           if (state.editingRecordId === recordId) {
             state.editingRecordId = null;
             state.forceNewSession = false;
@@ -1313,14 +1316,15 @@
       barsContainer.innerHTML = `<p class="muted">No subjects created yet. Add subjects in the Subjects tab.</p>`;
     } else {
       barsContainer.innerHTML = classes.map((c) => {
-        const fillClass = c.attendanceRate >= 75 ? '' : (c.attendanceRate >= 60 ? 'warn' : 'danger');
-        const pillClass = c.attendanceRate >= 75 ? 'present' : (c.attendanceRate >= 60 ? 'late' : 'absent');
+        const fillClass = c.sessionCount === 0 ? '' : (c.attendanceRate >= 75 ? '' : (c.attendanceRate >= 60 ? 'warn' : 'danger'));
+        const pillClass = c.sessionCount === 0 ? 'neutral' : (c.attendanceRate >= 75 ? 'present' : (c.attendanceRate >= 60 ? 'late' : 'absent'));
+        const deletedTag = c.deletedCount > 0 ? ` · <span style="color:var(--red-text); font-weight:600;">${c.deletedCount} deleted by teacher</span>` : '';
         return `
           <div class="admin-class-bar-item">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
               <div>
                 <strong>${escapeHtml(c.code)} — ${escapeHtml(c.name)}</strong>
-                <p class="muted">${escapeHtml(c.classGroupName)} · ${c.sessionCount} sessions · Faculty: ${escapeHtml(c.assignedTeachers.join(', ') || 'Unassigned')}</p>
+                <p class="muted">${escapeHtml(c.classGroupName)} · ${c.sessionCount} sessions${deletedTag} · Faculty: ${escapeHtml(c.assignedTeachers.join(', ') || 'Unassigned')}</p>
               </div>
               <span class="status-pill ${pillClass}">${c.attendanceRate}%</span>
             </div>
@@ -1330,6 +1334,36 @@
           </div>
         `;
       }).join('');
+    }
+
+    const deletedList = document.getElementById('adm-deleted-sessions-list');
+    const deletedRecords = state.adminData.deletedRecords || [];
+    const deletedCountEl = document.getElementById('adm-deleted-count');
+    if (deletedCountEl) deletedCountEl.textContent = String(deletedRecords.length);
+    if (deletedList) {
+      if (deletedRecords.length === 0) {
+        deletedList.innerHTML = `<p class="muted">No attendance sessions deleted by teachers.</p>`;
+      } else {
+        deletedList.innerHTML = deletedRecords.map((d) => {
+          const timeTag = d.time ? ` · ${formatDisplayTime(d.time)}` : '';
+          return `
+            <div class="notice-item">
+              <div class="notice-head">
+                <div>
+                  <strong>${escapeHtml(d.classCode)} — ${escapeHtml(d.className)}</strong>
+                  <span class="code-chip">${escapeHtml(d.classGroupName)}</span>
+                  <p class="muted">${escapeHtml(formatDisplayDate(d.date))}${escapeHtml(timeTag)} · ${d.presentCount}/${d.totalCount} attended</p>
+                </div>
+                <div class="subj-actions">
+                  <button type="button" class="btn btn-outline btn-sm" data-restore-deleted="${escapeHtml(d.id)}">Restore</button>
+                  <button type="button" class="btn btn-danger-ghost btn-sm" data-clear-deleted="${escapeHtml(d.id)}">Clear Log</button>
+                </div>
+              </div>
+              <p class="muted" style="font-size:0.78rem; margin-top:4px;">Deleted by <strong>${escapeHtml(d.deletedByName)}</strong> on ${escapeHtml(new Date(d.deletedAt).toLocaleString())}</p>
+            </div>
+          `;
+        }).join('');
+      }
     }
 
     const noticesList = document.getElementById('adm-notices-list');
@@ -1381,6 +1415,37 @@
         showToast(err.message, true);
       }
     });
+  });
+
+  document.getElementById('adm-deleted-sessions-list').addEventListener('click', async (e) => {
+    const restoreBtn = e.target.closest('[data-restore-deleted]');
+    if (restoreBtn) {
+      const id = restoreBtn.dataset.restoreDeleted;
+      await withBtnLoading(restoreBtn, 'Restoring...', async () => {
+        try {
+          await apiRequest(`/api/admin/deleted-records/${encodeURIComponent(id)}/restore`, { method: 'POST' });
+          showToast('Attendance session restored');
+          await loadAdminPanel();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+      return;
+    }
+
+    const clearBtn = e.target.closest('[data-clear-deleted]');
+    if (clearBtn) {
+      const id = clearBtn.dataset.clearDeleted;
+      await withBtnLoading(clearBtn, 'Clearing...', async () => {
+        try {
+          await apiRequest(`/api/admin/deleted-records/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          showToast('Deleted session log removed');
+          await loadAdminPanel();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+    }
   });
 
   document.getElementById('adm-notices-list').addEventListener('click', async (e) => {
