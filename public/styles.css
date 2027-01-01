@@ -758,7 +758,8 @@ body {
   padding-right: 4px;
 }
 
-.subj-actions {
+.subj-actions,
+.session-item-actions {
   display: flex;
   align-items: center;
   gap: 8px;

@@ -838,6 +838,16 @@ async function handleApi(req, res, parsedUrl) {
     return sendJSON(res, 200, { ok: true, record: newRecord });
   }
 
+  const attendanceDeleteMatch = /^\/api\/attendance\/([^/]+)$/.exec(pathname);
+  if (req.method === 'DELETE' && attendanceDeleteMatch) {
+    const recordId = decodeURIComponent(attendanceDeleteMatch[1]).trim();
+    const deleted = await db.deleteAttendanceRecord(recordId);
+    if (!deleted) {
+      return sendJSON(res, 404, { error: 'Attendance record not found.' });
+    }
+    return sendJSON(res, 200, { ok: true });
+  }
+
   if (req.method === 'POST' && pathname === '/api/students') {
     const body = await parseBody(req);
     const name = String(body.name || '').trim();

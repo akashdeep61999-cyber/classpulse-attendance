@@ -824,7 +824,10 @@
               <strong>${escapeHtml(cls ? cls.code : rec.classId)} · ${escapeHtml(formatDisplayDate(rec.date))}${escapeHtml(timeTag)}</strong>
               <p class="muted">${escapeHtml(cls ? cls.name : '')} — ${presentCount}/${vals.length} attended</p>
             </div>
-            <span class="status-pill ${pct >= 75 ? 'present' : 'absent'}">${pct}%</span>
+            <div class="session-item-actions">
+              <span class="status-pill ${pct >= 75 ? 'present' : 'absent'}">${pct}%</span>
+              <button type="button" class="btn btn-danger-ghost btn-sm" data-delete-record="${escapeHtml(rec.id)}">Delete</button>
+            </div>
           </div>
         `;
       }).join('');
@@ -875,7 +878,28 @@
     renderHistoryTab();
   });
 
-  document.getElementById('sessions-list').addEventListener('click', (e) => {
+  document.getElementById('sessions-list').addEventListener('click', async (e) => {
+    const delBtn = e.target.closest('[data-delete-record]');
+    if (delBtn) {
+      e.stopPropagation();
+      const recordId = delBtn.dataset.deleteRecord;
+      if (!window.confirm('Delete this recorded attendance session? This cannot be undone.')) return;
+      await withBtnLoading(delBtn, 'Deleting...', async () => {
+        try {
+          await apiRequest(`/api/attendance/${encodeURIComponent(recordId)}`, { method: 'DELETE' });
+          if (state.editingRecordId === recordId) {
+            state.editingRecordId = null;
+            state.forceNewSession = false;
+          }
+          showToast('Attendance session deleted');
+          await loadTeacherDashboard();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+      return;
+    }
+
     const item = e.target.closest('.session-item');
     if (!item) return;
     state.selectedClassId = item.dataset.classId;

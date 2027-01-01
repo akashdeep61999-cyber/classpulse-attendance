@@ -331,6 +331,20 @@ async function upsertAttendanceRecord(record) {
   return record;
 }
 
+async function deleteAttendanceRecord(recordId) {
+  if (!isPostgresEnabled()) {
+    const db = readJsonDB();
+    const before = db.records.length;
+    db.records = db.records.filter((r) => r.id !== recordId);
+    if (db.records.length === before) return false;
+    writeJsonDB(db);
+    return true;
+  }
+
+  const res = await getPool().query('DELETE FROM attendance_records WHERE id = $1', [recordId]);
+  return res.rowCount > 0;
+}
+
 async function createStudent(student) {
   const groupIds = Array.isArray(student.classGroupIds)
     ? student.classGroupIds
@@ -642,6 +656,7 @@ module.exports = {
   createClassGroup,
   deleteClassGroup,
   upsertAttendanceRecord,
+  deleteAttendanceRecord,
   createStudent,
   createStudentsBulk,
   updateStudentsBulk,
