@@ -212,7 +212,8 @@
     document.getElementById('student-welcome-name').textContent = student.name;
     const classLabel = student.classGroupName ? ` · ${student.classGroupName}` : '';
     document.getElementById('student-welcome-meta').textContent = `Roll No.: ${student.id}${classLabel} · Minimum target: 75%`;
-    document.getElementById('student-overall-pct').textContent = `${summary.percentage}%`;
+    const overallPct = summary.totalSessions > 0 ? summary.percentage : 0;
+    document.getElementById('student-overall-pct').textContent = `${overallPct}%`;
 
     document.getElementById('stu-kpi-attended').textContent = `${summary.attended}/${summary.totalSessions}`;
     document.getElementById('stu-kpi-present').textContent = summary.present;
@@ -222,11 +223,16 @@
     const radius = 52;
     const circumference = 2 * Math.PI * radius;
     arc.style.strokeDasharray = `${circumference}`;
-    arc.style.strokeDashoffset = `${circumference - (summary.percentage / 100) * circumference}`;
-    arc.style.stroke = summary.percentage >= 75 ? 'var(--green)' : (summary.percentage >= 60 ? 'var(--amber)' : 'var(--red)');
+    arc.style.strokeDashoffset = `${circumference - (overallPct / 100) * circumference}`;
+    arc.style.stroke = summary.totalSessions === 0
+      ? 'var(--border)'
+      : (overallPct >= 75 ? 'var(--green)' : (overallPct >= 60 ? 'var(--amber)' : 'var(--red)'));
 
     const badge = document.getElementById('student-standing-badge');
-    if (summary.percentage >= 75) {
+    if (summary.totalSessions === 0) {
+      badge.className = 'status-pill neutral';
+      badge.textContent = 'No Lectures Recorded Yet';
+    } else if (overallPct >= 75) {
       badge.className = 'status-pill present';
       badge.textContent = 'Good Standing (≥ 75%)';
     } else {
@@ -239,8 +245,9 @@
       subjectGrid.innerHTML = `<div class="card"><p class="muted">No subjects assigned to your class yet.</p></div>`;
     } else {
       subjectGrid.innerHTML = byClass.map((cls) => {
-        const fillClass = cls.percentage >= 75 ? '' : (cls.percentage >= 60 ? 'warn' : 'danger');
-        const pillClass = cls.percentage >= 75 ? 'present' : (cls.percentage >= 60 ? 'late' : 'absent');
+        const pct = cls.total > 0 ? cls.percentage : 0;
+        const fillClass = cls.total === 0 ? '' : (pct >= 75 ? '' : (pct >= 60 ? 'warn' : 'danger'));
+        const pillClass = cls.total === 0 ? 'neutral' : (pct >= 75 ? 'present' : (pct >= 60 ? 'late' : 'absent'));
         return `
           <div class="subject-card">
             <div class="subject-top">
@@ -248,10 +255,10 @@
                 <span class="subject-code">${escapeHtml(cls.classCode)}</span>
                 <h3 class="subject-name">${escapeHtml(cls.className)}</h3>
               </div>
-              <span class="status-pill ${pillClass}">${cls.percentage}%</span>
+              <span class="status-pill ${pillClass}">${pct}%</span>
             </div>
             <div class="progress-track">
-              <div class="progress-fill ${fillClass}" style="width: ${cls.percentage}%"></div>
+              <div class="progress-fill ${fillClass}" style="width: ${pct}%"></div>
             </div>
             <div class="subject-meta">
               <span>${cls.present} / ${cls.total} attended</span>

@@ -205,7 +205,7 @@ function computeStudentStats(state, studentId) {
 
   const byClass = Object.values(byClassMap).map((b) => {
     const attended = b.present + b.late;
-    b.percentage = b.total > 0 ? Math.round((attended / b.total) * 100) : 100;
+    b.percentage = b.total > 0 ? Math.round((attended / b.total) * 100) : 0;
     totalPresent += b.present;
     totalLate += b.late;
     totalAbsent += b.absent;
@@ -214,7 +214,7 @@ function computeStudentStats(state, studentId) {
   });
 
   const overallAttended = totalPresent + totalLate;
-  const overallPercentage = totalSessions > 0 ? Math.round((overallAttended / totalSessions) * 100) : 100;
+  const overallPercentage = totalSessions > 0 ? Math.round((overallAttended / totalSessions) * 100) : 0;
 
   return {
     student: {

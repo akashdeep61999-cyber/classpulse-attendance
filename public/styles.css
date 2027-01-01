@@ -737,6 +737,12 @@ body {
   color: var(--red-text);
 }
 
+.status-pill.neutral {
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+
 /* Two-col layout */
 .two-col-grid {
   display: grid;

@@ -112,7 +112,7 @@
     const enrolled = db.classes.filter((c) => student.classIds.includes(c.id));
     const map = {};
     enrolled.forEach((c) => {
-      map[c.id] = { classId: c.id, className: c.name, classCode: c.code, schedule: c.schedule, present: 0, late: 0, absent: 0, total: 0, percentage: 100 };
+      map[c.id] = { classId: c.id, className: c.name, classCode: c.code, schedule: c.schedule, present: 0, late: 0, absent: 0, total: 0, percentage: 0 };
     });
     const history = [];
     [...db.records].sort((a, b) => b.date.localeCompare(a.date)).forEach((rec) => {
@@ -128,14 +128,14 @@
     let p = 0, l = 0, a = 0, t = 0;
     const byClass = Object.values(map).map((b) => {
       const att = b.present + b.late;
-      b.percentage = b.total ? Math.round((att / b.total) * 100) : 100;
+      b.percentage = b.total ? Math.round((att / b.total) * 100) : 0;
       p += b.present; l += b.late; a += b.absent; t += b.total;
       return b;
     });
     const att = p + l;
     return {
       student: { id: student.id, name: student.name, classIds: student.classIds },
-      summary: { totalSessions: t, present: p, late: l, absent: a, attended: att, percentage: t ? Math.round((att / t) * 100) : 100 },
+      summary: { totalSessions: t, present: p, late: l, absent: a, attended: att, percentage: t ? Math.round((att / t) * 100) : 0 },
       byClass,
       history
     };
