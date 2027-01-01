@@ -1174,6 +1174,18 @@
     downloadExcelReportFromDataset(state.teacherData, filters);
   }
 
+  document.getElementById('teacher-refresh-btn').addEventListener('click', async () => {
+    const btn = document.getElementById('teacher-refresh-btn');
+    await withBtnLoading(btn, 'Refreshing...', async () => {
+      try {
+        await loadTeacherDashboard();
+        showToast('Teacher dashboard refreshed');
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+
   document.getElementById('open-export-modal-btn').addEventListener('click', openExportModal);
   document.getElementById('report-export-btn').addEventListener('click', () => {
     downloadExcelReport(getReportFilterState());
@@ -1235,9 +1247,28 @@
   }
 
   document.querySelectorAll('[data-admin-tab]').forEach((tabBtn) => {
-    tabBtn.addEventListener('click', () => {
+    tabBtn.addEventListener('click', async () => {
       state.activeAdminTab = tabBtn.dataset.adminTab;
       renderAdminTabs();
+      if (state.activeAdminTab === 'overview' || state.activeAdminTab === 'reports') {
+        try {
+          await loadAdminPanel();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      }
+    });
+  });
+
+  document.getElementById('adm-refresh-btn').addEventListener('click', async () => {
+    const btn = document.getElementById('adm-refresh-btn');
+    await withBtnLoading(btn, 'Refreshing...', async () => {
+      try {
+        await loadAdminPanel();
+        showToast('Admin data refreshed');
+      } catch (err) {
+        showToast(err.message, true);
+      }
     });
   });
 
