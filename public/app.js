@@ -866,9 +866,9 @@
     });
   });
 
-  function getFilteredTeacherRecords({ classId, fromDate, toDate }) {
-    const allowedIds = new Set(state.teacherData.classes.map((c) => c.id));
-    return state.teacherData.records
+  function getFilteredRecordsFromDataset(dataset, { classId, fromDate, toDate }) {
+    const allowedIds = new Set((dataset.classes || []).map((c) => c.id));
+    return (dataset.records || [])
       .filter((r) => {
         if (!allowedIds.has(r.classId)) return false;
         if (classId && classId !== 'all' && r.classId !== classId) return false;
@@ -882,11 +882,11 @@
       });
   }
 
-  function computeTeacherReportRows({ classId, fromDate, toDate, thresholdMode, customPct }) {
-    const filteredRecords = getFilteredTeacherRecords({ classId, fromDate, toDate });
-    const students = state.teacherData.students.filter((s) => {
+  function computeReportRowsFromDataset(dataset, { classId, fromDate, toDate, thresholdMode, customPct }) {
+    const filteredRecords = getFilteredRecordsFromDataset(dataset, { classId, fromDate, toDate });
+    const students = (dataset.students || []).filter((s) => {
       if (classId && classId !== 'all') return s.classIds.includes(classId);
-      return state.teacherData.classes.some((c) => s.classIds.includes(c.id));
+      return (dataset.classes || []).some((c) => s.classIds.includes(c.id));
     });
 
     const rows = students.map((stu) => {
@@ -907,7 +907,7 @@
         } else {
           absent += 1;
         }
-        const cls = state.teacherData.classes.find((c) => c.id === rec.classId);
+        const cls = (dataset.classes || []).find((c) => c.id === rec.classId);
         logs.push({
           date: rec.date,
           time: rec.time || '',
@@ -936,26 +936,36 @@
     return { filteredRecords, rows: filteredRows, limit };
   }
 
-  function getReportFilterState() {
+  function computeTeacherReportRows(filters) {
+    return computeReportRowsFromDataset(state.teacherData || {}, filters);
+  }
+
+  function readReportFilterControls(prefix) {
     return {
-      classId: document.getElementById('report-class-filter').value || 'all',
-      fromDate: document.getElementById('report-from-date').value || '',
-      toDate: document.getElementById('report-to-date').value || '',
-      thresholdMode: document.getElementById('report-threshold-mode').value || 'all',
-      customPct: document.getElementById('report-custom-pct').value || '65'
+      classId: document.getElementById(`${prefix}class-filter`).value || 'all',
+      fromDate: document.getElementById(`${prefix}from-date`).value || '',
+      toDate: document.getElementById(`${prefix}to-date`).value || '',
+      thresholdMode: document.getElementById(`${prefix}threshold-mode`).value || 'all',
+      customPct: document.getElementById(`${prefix}custom-pct`).value || '65'
     };
   }
 
-  function renderHistoryTab() {
-    const filters = getReportFilterState();
-    const { classes } = state.teacherData;
-    const { filteredRecords, rows, limit } = computeTeacherReportRows(filters);
+  function getReportFilterState() {
+    return readReportFilterControls('report-');
+  }
 
-    const sessionsList = document.getElementById('sessions-list');
+  function getAdminReportFilterState() {
+    return readReportFilterControls('adm-report-');
+  }
+
+  function renderReportResults({ dataset, filters, sessionsListEl, subtitleEl, standingBodyEl }) {
+    const { classes } = dataset;
+    const { filteredRecords, rows, limit } = computeReportRowsFromDataset(dataset, filters);
+
     if (filteredRecords.length === 0) {
-      sessionsList.innerHTML = `<p class="muted">No attendance sessions match this date/class filter.</p>`;
+      sessionsListEl.innerHTML = `<p class="muted">No attendance sessions match this date/subject filter.</p>`;
     } else {
-      sessionsList.innerHTML = filteredRecords.map((rec) => {
+      sessionsListEl.innerHTML = filteredRecords.map((rec) => {
         const cls = classes.find((c) => c.id === rec.classId);
         const vals = Object.values(rec.entries);
         const presentCount = vals.filter((v) => v.status === 'present' || v.status === 'late').length;
@@ -976,19 +986,17 @@
       }).join('');
     }
 
-    const subtitle = document.getElementById('report-summary-subtitle');
     const tillLabel = filters.toDate ? `till ${formatDisplayDate(filters.toDate)}` : 'all dates';
-    subtitle.textContent = limit === null
+    subtitleEl.textContent = limit === null
       ? `Showing ${rows.length} student(s) (${tillLabel}). Click a row for full log.`
       : `Showing ${rows.length} student(s) below ${limit}% (${tillLabel}). Click a row for full log.`;
 
-    const standingBody = document.getElementById('standing-tbody');
     if (rows.length === 0) {
-      standingBody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 24px; color: var(--text-muted);">No students match the selected filter.</td></tr>`;
+      standingBodyEl.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 24px; color: var(--text-muted);">No students match the selected filter.</td></tr>`;
       return;
     }
 
-    standingBody.innerHTML = rows.map((s, idx) => {
+    standingBodyEl.innerHTML = rows.map((s, idx) => {
       const pillClass = s.delivered === 0 ? 'late' : (s.percentage >= 75 ? 'present' : (s.percentage >= 50 ? 'late' : 'absent'));
       const rateText = s.delivered > 0 ? `${s.percentage}%` : 'N/A';
       return `
@@ -1001,6 +1009,16 @@
         </tr>
       `;
     }).join('');
+  }
+
+  function renderHistoryTab() {
+    renderReportResults({
+      dataset: state.teacherData,
+      filters: getReportFilterState(),
+      sessionsListEl: document.getElementById('sessions-list'),
+      subtitleEl: document.getElementById('report-summary-subtitle'),
+      standingBodyEl: document.getElementById('standing-tbody')
+    });
   }
 
   document.getElementById('report-class-filter').addEventListener('change', renderHistoryTab);
@@ -1060,14 +1078,11 @@
     renderRollCallTable();
   });
 
-  // Student Detail Modal (Teacher History & Reports)
+  // Student Detail Modal (Shared Teacher & Admin view)
   const detailModal = document.getElementById('student-detail-modal');
-  document.getElementById('standing-tbody').addEventListener('click', (e) => {
-    const row = e.target.closest('[data-detail-student]');
-    if (!row || !state.teacherData) return;
-    const stuId = row.dataset.detailStudent;
-    const filters = getReportFilterState();
-    const { rows } = computeTeacherReportRows(filters);
+  function openStudentDetailModal(dataset, filters, stuId) {
+    if (!dataset) return;
+    const { rows } = computeReportRowsFromDataset(dataset, filters);
     const stu = rows.find((r) => r.id === stuId);
     if (!stu) return;
 
@@ -1100,6 +1115,12 @@
       }).join('');
     }
     detailModal.classList.remove('hidden');
+  }
+
+  document.getElementById('standing-tbody').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-detail-student]');
+    if (!row || !state.teacherData) return;
+    openStudentDetailModal(state.teacherData, getReportFilterState(), row.dataset.detailStudent);
   });
 
   document.getElementById('close-detail-modal').addEventListener('click', () => detailModal.classList.add('hidden'));
@@ -1122,9 +1143,9 @@
     exportModal.classList.remove('hidden');
   }
 
-  function downloadExcelReport(filters) {
-    if (!state.teacherData) return;
-    const { rows } = computeTeacherReportRows(filters);
+  function downloadExcelReportFromDataset(dataset, filters) {
+    if (!dataset) return;
+    const { rows } = computeReportRowsFromDataset(dataset, filters);
     const header = ['Sr. No.', 'Student Name', 'Roll No.', 'Total Lectures Attended', 'Total Lectures Delivered'];
     const dataRows = rows.map((stu, idx) => [
       idx + 1,
@@ -1147,6 +1168,10 @@
     link.click();
     URL.revokeObjectURL(url);
     showToast(`Exported ${rows.length} student(s) to Excel`);
+  }
+
+  function downloadExcelReport(filters) {
+    downloadExcelReportFromDataset(state.teacherData, filters);
   }
 
   document.getElementById('open-export-modal-btn').addEventListener('click', openExportModal);
@@ -1220,7 +1245,7 @@
     document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.adminTab === state.activeAdminTab);
     });
-    ['overview', 'classgroups', 'classes', 'teachers', 'students'].forEach((t) => {
+    ['overview', 'classgroups', 'classes', 'teachers', 'students', 'reports'].forEach((t) => {
       document.getElementById(`admin-tab-${t}`).classList.toggle('hidden', state.activeAdminTab !== t);
     });
   }
@@ -1274,11 +1299,39 @@
         admNoticeGroup.value = prevAdmNotice;
       }
     }
+
+    const admReportClass = document.getElementById('adm-report-class-filter');
+    if (admReportClass) {
+      const allClasses = state.adminData.classes || [];
+      const prevAdmRep = admReportClass.value;
+      admReportClass.innerHTML = `<option value="all">All Subjects</option>` + allClasses
+        .map((c) => {
+          const label = c.classGroupName ? `${c.code} — ${c.name} (${c.classGroupName})` : `${c.code} — ${c.name}`;
+          return `<option value="${escapeHtml(c.id)}">${escapeHtml(label)}</option>`;
+        })
+        .join('');
+      if (prevAdmRep && Array.from(admReportClass.options).some((o) => o.value === prevAdmRep)) {
+        admReportClass.value = prevAdmRep;
+      }
+    }
+  }
+
+  function renderAdminReports() {
+    if (!state.adminData) return;
+    renderReportResults({
+      dataset: state.adminData,
+      filters: getAdminReportFilterState(),
+      sessionsListEl: document.getElementById('adm-sessions-list'),
+      subtitleEl: document.getElementById('adm-report-summary-subtitle'),
+      standingBodyEl: document.getElementById('adm-standing-tbody')
+    });
   }
 
   async function loadAdminPanel() {
     const data = await apiRequest('/api/admin/state');
     state.adminData = data;
+    const admReportTo = document.getElementById('adm-report-to-date');
+    if (admReportTo && !admReportTo.value) admReportTo.value = todayISO();
     populateAdminGroupSelects();
     renderAdminTabs();
     renderAdminOverview();
@@ -1286,7 +1339,51 @@
     renderAdminClasses();
     renderAdminTeachers();
     renderAdminStudents();
+    renderAdminReports();
   }
+
+  document.getElementById('adm-report-class-filter').addEventListener('change', renderAdminReports);
+  document.getElementById('adm-report-from-date').addEventListener('change', renderAdminReports);
+  document.getElementById('adm-report-to-date').addEventListener('change', renderAdminReports);
+  document.getElementById('adm-report-threshold-mode').addEventListener('change', (e) => {
+    document.getElementById('adm-report-custom-pct-wrap').classList.toggle('hidden', e.target.value !== 'custom');
+    renderAdminReports();
+  });
+  document.getElementById('adm-report-custom-pct').addEventListener('input', renderAdminReports);
+  document.getElementById('adm-report-reset-btn').addEventListener('click', () => {
+    document.getElementById('adm-report-class-filter').value = 'all';
+    document.getElementById('adm-report-from-date').value = '';
+    document.getElementById('adm-report-to-date').value = todayISO();
+    document.getElementById('adm-report-threshold-mode').value = 'all';
+    document.getElementById('adm-report-custom-pct-wrap').classList.add('hidden');
+    renderAdminReports();
+  });
+  document.getElementById('adm-report-export-btn').addEventListener('click', () => {
+    downloadExcelReportFromDataset(state.adminData, getAdminReportFilterState());
+  });
+  document.getElementById('adm-standing-tbody').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-detail-student]');
+    if (!row || !state.adminData) return;
+    openStudentDetailModal(state.adminData, getAdminReportFilterState(), row.dataset.detailStudent);
+  });
+  document.getElementById('adm-sessions-list').addEventListener('click', async (e) => {
+    const delBtn = e.target.closest('[data-delete-record]');
+    if (!delBtn) return;
+    e.stopPropagation();
+    const recordId = delBtn.dataset.deleteRecord;
+    if (!window.confirm('Delete this recorded attendance session?')) return;
+    await withBtnLoading(delBtn, 'Deleting...', async () => {
+      try {
+        const adminName = state.session && state.session.user ? (state.session.user.name || 'Administrator') : 'Administrator';
+        const q = new URLSearchParams({ deletedById: 'ADMIN', deletedByName: adminName }).toString();
+        await apiRequest(`/api/attendance/${encodeURIComponent(recordId)}?${q}`, { method: 'DELETE' });
+        showToast('Attendance session deleted');
+        await loadAdminPanel();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
 
   function renderAdminOverview() {
     const { summary, atRiskStudents, classes } = state.adminData;

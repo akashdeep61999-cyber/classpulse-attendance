@@ -663,6 +663,7 @@ async function handleApi(req, res, parsedUrl) {
       classes,
       students,
       atRiskStudents,
+      records: state.records,
       deletedRecords,
       notices: (state.notices || []).map((n) => {
         const subj = n.classId ? state.classes.find((c) => c.id === n.classId) : null;
